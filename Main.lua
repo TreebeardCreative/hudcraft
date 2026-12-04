@@ -346,6 +346,18 @@ function addon:Initialize()
         or not self.UI.WindowStyles.Presets[HUDCraftDB.styles.settings] then
         HUDCraftDB.styles.settings = HUDCraftDB.styles.groups
     end
+    HUDCraftDB.styles.frames = type(HUDCraftDB.styles.frames) == "table"
+        and HUDCraftDB.styles.frames or {}
+    local frameSize = tonumber(HUDCraftDB.styles.frames.size)
+    if frameSize ~= 1 and frameSize ~= 2 and frameSize ~= 6 then
+        HUDCraftDB.styles.frames.size = 2
+    else
+        HUDCraftDB.styles.frames.size = math.floor(frameSize)
+    end
+    local frameShape = HUDCraftDB.styles.frames.shape
+    if frameShape ~= "square" and frameShape ~= "rounded" and frameShape ~= "chamfered" then
+        HUDCraftDB.styles.frames.shape = "square"
+    end
     HUDCraftDB.styles.groupOverrides = type(HUDCraftDB.styles.groupOverrides) == "table"
         and HUDCraftDB.styles.groupOverrides or {}
     local groupOverrides = HUDCraftDB.styles.groupOverrides

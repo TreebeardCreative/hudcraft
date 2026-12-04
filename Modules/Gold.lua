@@ -69,8 +69,7 @@ end
 local function BuildSettings(flow, services)
     local layout, controls = services.layout, services.controls
     local config = GetConfig()
-    local section = layout:Section(flow, "hudcraft-module-gold")
-    layout:AddContent(flow, section, { fillWidth = true })
+    local section = services.createRoundedSection(flow, "hudcraft-module-gold")
     layout:AreaHeader(section, "Gold")
 
     local showLabel = controls.AddCheckbox(section, "Show label",

@@ -313,6 +313,13 @@ function Renderer:UpdateItem(id, display)
     return self:UpdateItems({ [id] = display })
 end
 
+function Renderer:SetPadding(padding)
+    padding = math.max(0, tonumber(padding) or self.options.padding)
+    if math.abs(padding - self.options.padding) < 0.01 then return false end
+    self.options.padding = padding
+    return self:Draw(true)
+end
+
 function Renderer:UpdateItems(updates)
     local sizeChanged = false
     for _, item in ipairs(self.items) do

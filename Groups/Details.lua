@@ -65,6 +65,7 @@ local function GetDetailLines(module)
 end
 
 local function CreateDetailsFrame(groupId, owner)
+    local borderTreatment, canvasTreatment = addon:GetGroupFrameTreatments()
     local frame = addon.UI.WindowFrame:Create({
         id = "details-" .. tostring(groupId),
         title = "",
@@ -76,7 +77,22 @@ local function CreateDetailsFrame(groupId, owner)
             position = { x = 0, y = 0 },
         },
         interaction = { movable = false, hover = false, borderHover = false },
-        surface = { frameBorder = "body" },
+        surface = {
+            frameBorder = "none",
+            background = { color = { 0, 0, 0 }, opacity = 0 },
+            nineSlice = {
+                treatment = borderTreatment,
+                borderTreatment = borderTreatment,
+                canvasTreatment = canvasTreatment,
+                cornerWidth = 8,
+                cornerHeight = 8,
+                edgeThickness = 8,
+                borderThickness = 2,
+                canvasInset = 1,
+                borderOpacity = 100,
+                canvasOpacity = 100,
+            },
+        },
     })
     frame:SetExpandedSize(DETAIL_MIN_WIDTH, DETAIL_MIN_HEIGHT)
 

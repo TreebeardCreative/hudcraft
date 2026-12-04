@@ -141,8 +141,7 @@ end
 local function BuildSettings(flow, services)
     local layout, controls = services.layout, services.controls
     local config = GetConfig()
-    local section = layout:Section(flow, "hudcraft-module-durability")
-    layout:AddContent(flow, section, { fillWidth = true })
+    local section = services.createRoundedSection(flow, "hudcraft-module-durability")
     layout:AreaHeader(section, "Durability")
     local note = layout:Note(section,
         "Choose how the Group summary is calculated and exclude slots that should not affect it. Neck, shirt, back, rings, trinkets, and tabard do not have durability and are not listed. Details still shows excluded equipped items.",

@@ -4,6 +4,56 @@ local GROUP_FRAME_STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG" }
 local GROUP_SPAWN_TOP_INSET_FRACTION = 0.15
 local GROUP_SPAWN_ORBIT_FRACTION = 0.08
 local GROUP_SPAWN_POSITION_COUNT = 6
+local FRAME_BORDER_SHAPES = {
+    square = "Square",
+    rounded = "Rounded",
+    chamfered = "Chamfered",
+}
+
+local function GetGroupFrameBorderSize()
+    local frames = HUDCraftDB and HUDCraftDB.styles and HUDCraftDB.styles.frames or {}
+    local size = tonumber(frames.size)
+    if size ~= 1 and size ~= 2 and size ~= 6 then size = 2 end
+    return size
+end
+
+function addon:GetGroupFrameTreatments()
+    local frames = HUDCraftDB and HUDCraftDB.styles and HUDCraftDB.styles.frames or {}
+    local size = GetGroupFrameBorderSize()
+    local shape = FRAME_BORDER_SHAPES[frames.shape] and frames.shape or "square"
+    local suffix = FRAME_BORDER_SHAPES[shape]
+    local canvasPrefix = size == 6 and "pixel15" or "pixel12"
+    return "pixel" .. tostring(size) .. suffix .. "Border",
+        canvasPrefix .. suffix .. "Canvas"
+end
+
+function addon:GetGroupFrameContentInset(region)
+    -- Keep the content inset a consistent three physical pixels beyond the
+    -- selected frame border, independent of resolution and UI scale.
+    return self.UI.PixelLayout:ToUIUnits(region, GetGroupFrameBorderSize() + 3)
+end
+
+function addon:RefreshGroupFrameContentInset(groupId)
+    local window = self.groupFrames and self.groupFrames[groupId]
+    if not window or not window.content then return end
+    local inset = self:GetGroupFrameContentInset(window.content)
+    if window.SetCornerResizeGripInsetPixels then
+        window:SetCornerResizeGripInsetPixels(GetGroupFrameBorderSize() + 1)
+    end
+    local renderer = self.groupRenderers and self.groupRenderers[groupId]
+    if renderer and renderer.SetPadding then renderer:SetPadding(inset) end
+
+    local surface = window.notepadInputSurface
+    local scrollFrame = surface and surface.scrollFrame
+    if scrollFrame then
+        local gutter = self.UI.SettingsControls:GetScrollbarGutterWidth({ variant = "slim" })
+        scrollFrame:ClearAllPoints()
+        scrollFrame:SetPoint("TOPLEFT", window.content, "TOPLEFT", inset, -inset)
+        scrollFrame:SetPoint("BOTTOMRIGHT", window.content, "BOTTOMRIGHT",
+            -(inset + gutter + 2), inset)
+        if surface.QueueGeometry then surface:QueueGeometry() end
+    end
+end
 
 local function GetDefaultGroupPosition(groupId)
     local index = math.max(1, math.floor(tonumber(groupId) or 1))
@@ -104,8 +154,22 @@ function addon:ApplyGroupAppearance(groupId)
     local preset = config.useGlobalStyle == false and config.customStyle or HUDCraftDB.styles.groups
     if not self.UI.WindowStyles.Presets[preset] then preset = HUDCraftDB.styles.groups end
     preset = self:GetGroupStylePreset(preset or HUDCraftDB.styles.groups)
+    local borderTreatment, canvasTreatment = self:GetGroupFrameTreatments()
+    self.UI.WindowStyles:SetConsumerLegacyBordersEnabled(owner, false)
     self.UI.WindowStyles:SetConsumerPreset(owner, preset)
+    if window.nineSliceSurface then
+        window.nineSliceSurface:SetTreatments(borderTreatment, canvasTreatment)
+    end
+    if window.frameHeader and window.frameHeader.nineSliceSurface then
+        window.frameHeader.nineSliceSurface:SetTreatments(borderTreatment, canvasTreatment)
+    end
     window:SetSurfaceOptions({})
+    local details = self.groupDetails and self.groupDetails[groupId]
+    if details and details.nineSliceSurface then
+        details.nineSliceSurface:SetTreatments(borderTreatment, canvasTreatment)
+        if details.RefreshWindowStyle then details:RefreshWindowStyle() end
+    end
+    self:RefreshGroupFrameContentInset(groupId)
     if window.RefreshNotepadSurface then window:RefreshNotepadSurface() end
 end
 
@@ -202,10 +266,12 @@ function addon:CreateGroupFrame(groupId, initialPosition)
     local owner = self.name .. ":group:" .. tostring(groupId)
     self.groupStyleOwners[groupId] = owner
     self.UI:RegisterConsumer(owner, { windowState = function() return HUDCraftCharDB end })
+    self.UI.WindowStyles:SetConsumerLegacyBordersEnabled(owner, false)
     local baseStyle = config.useGlobalStyle == false and config.customStyle or HUDCraftDB.styles.groups
     if not self.UI.WindowStyles.Presets[baseStyle] then baseStyle = HUDCraftDB.styles.groups end
     self.UI.WindowStyles:SetConsumerPreset(owner,
         self:GetGroupStylePreset(baseStyle or HUDCraftDB.styles.groups))
+    local borderTreatment, canvasTreatment = self:GetGroupFrameTreatments()
     local initialMovable = HUDCraftCharDB.groupsLocked[groupId] ~= true
     local controlPanelVisibility = config.controlPanelVisibility
     if controlPanelVisibility ~= "always" and controlPanelVisibility ~= "hover"
@@ -225,7 +291,7 @@ function addon:CreateGroupFrame(groupId, initialPosition)
     for key, value in pairs(positionSource) do
         position[key] = value
     end
-    position.mode = "screenAdaptive"
+    position.settleToTopLeft = true
     local window = self.UI.WindowFrame:Create({
         id = groupId,
         title = "",
@@ -261,7 +327,23 @@ function addon:CreateGroupFrame(groupId, initialPosition)
                 end
             end,
         },
-        surface = { frameBorder = "body" },
+        surface = {
+            frameBorder = "body",
+            nineSlice = {
+                treatment = borderTreatment,
+                borderTreatment = borderTreatment,
+                canvasTreatment = canvasTreatment,
+                borderOpacity = 100,
+                canvasOpacity = 100,
+            },
+            frameHeaderNineSlice = {
+                treatment = borderTreatment,
+                borderTreatment = borderTreatment,
+                canvasTreatment = canvasTreatment,
+                borderOpacity = 100,
+                canvasOpacity = 100,
+            },
+        },
         frameHeader = {
             visibility = controlPanelVisibility,
             position = headerPosition,
@@ -299,8 +381,9 @@ function addon:CreateGroupFrame(groupId, initialPosition)
             end
         end
         local styles = self.UI.WindowStyles
+        local contentInset = self:GetGroupFrameContentInset(window.content)
         local surface = self.UI.SettingsControls:CreateCustomMultilineTextInput(window.content, {
-            insets={left=5, top=5, right=5, bottom=5},
+            insets={left=contentInset, top=contentInset, right=contentInset, bottom=contentInset},
             -- Text inset plus the slim scrollbar's 2-unit lane gap gives the
             -- established 5-unit visual clearance between text and scrollbar.
             textInsets={left=6, right=3, top=6, bottom=6},
@@ -347,6 +430,7 @@ function addon:CreateGroupFrame(groupId, initialPosition)
         local slimScrollbar = surface.scrollbar
         window.notepadInputSurface = surface
         window.notepadEditBox = editBox
+        self:RefreshGroupFrameContentInset(groupId)
 
         window.SetNotepadTextSize = function(_, size)
             size = tonumber(size)
@@ -404,7 +488,7 @@ function addon:CreateGroupFrame(groupId, initialPosition)
             fontSize = tonumber(HUDCraftDB.general.fontSize) or 14,
             horizontalGap = math.max(0, tonumber(HUDCraftDB.general.spacing) or 6),
             verticalGap = math.max(0, tonumber(HUDCraftDB.general.spacing) or 6),
-            padding = 5,
+            padding = self:GetGroupFrameContentInset(window.content),
             onSizeChanged = function(width, height)
                 window:SetExpandedSize(width + 2, height + 2)
             end,

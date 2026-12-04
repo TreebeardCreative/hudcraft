@@ -1,9 +1,9 @@
 local addonName, addon = ...
 
 addon.name = addonName
-addon.version = "2.2.0"
+addon.version = "2.2.10"
 addon.requiredTreebeardUIAPI = 1
-addon.requiredTreebeardUIVersion = "1.2.0"
+addon.requiredTreebeardUIVersion = "1.3.1"
 
 local function VersionAtLeast(version, required)
     local function ParseVersion(value)
@@ -46,6 +46,9 @@ addon.libraryCompatible = type(library) == "table"
     and type(library.WindowFrame.Create) == "function"
     and type(library.WindowStyles) == "table"
     and type(library.WindowStyles.SetConsumerPreset) == "function"
+    and type(library.WindowStyles.SetConsumerLegacyBordersEnabled) == "function"
+    and type(library.NineSlice) == "table"
+    and type(library.NineSlice.IsLegacyBorderTreatment) == "function"
     and type(library.SettingsPageHost) == "table"
     and type(library.SettingsPageHost.CreateEmbedded) == "function"
     and type(library.SettingsPageHost.BindSections) == "function"
@@ -61,7 +64,7 @@ if not addon.libraryCompatible then
     addon.UI = nil
     local message
     if type(library) == "table" and library.API_VERSION == addon.requiredTreebeardUIAPI then
-            message = "hudcraft requires TreebeardUI 1.0 or newer with custom multiline editor support. Update TreebeardUI. Addon UI disabled."
+        message = "hudcraft requires TreebeardUI 1.3.1 or newer with custom multiline editor and legacy-border controls. Update TreebeardUI. Addon UI disabled."
     else
         message = string.format(
             "hudcraft requires TreebeardUI API %s; installed API %s. Addon UI disabled.",

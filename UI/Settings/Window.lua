@@ -1,5 +1,14 @@
 local addonName, addon = ...
 local SIDEBAR_SECTION_TITLE_FONT_SIZE = 14
+local SETTINGS_SIDEBAR_HEADER_FONT_SIZE = 18
+local SETTINGS_SIDEBAR_PAGE_FONT_SIZE = 16
+local HUDCRAFT_SETTINGS_SECTION_WIDTH_PIXELS = 600
+local SETTINGS_PAGE_BOTTOM_INSET_PIXELS = 10
+local HUDCRAFT_SETTINGS_LEGACY_BORDERS_ENABLED = false
+
+local function ScreenPixelsToUIUnits(pixels, region)
+    return addon.UI.PixelLayout:ToUIUnits(region, pixels)
+end
 
 local PAGES = {
     {
@@ -21,8 +30,12 @@ local PAGES = {
 -- SettingsPageHost owns the scroll frame, content measurement, popup reserve,
 -- and scrollbar lifecycle. Keep a small body Section around each consumer flow
 -- so the host can measure every existing page layout through its normal API.
-local function CreateHostedPage(ui, parent, layout, pageId)
+local function CreateHostedPage(ui, parent, layout, pageId, opts)
     local host = ui.SettingsPageHost:CreateEmbedded(parent, pageId)
+    if opts and opts.deferViewportMeasureUntilResizeEnd then
+        host.deferViewportMeasureUntilResizeEnd = true
+    end
+    host.scroll:SetClipsChildren(true)
     local body = layout:Section(host.content, pageId .. "-body", { border = false })
     local row = layout:Row(body, pageId .. "-body-row", { flow = true })
     layout:AddContent(body, row, { fillWidth = true })
@@ -34,6 +47,50 @@ end
 local function BindHostedPage(ui, host)
     ui.SettingsPageHost:BindSections(host)
     if host.ScheduleMeasure then host.ScheduleMeasure() end
+end
+
+local function CreateRoundedSettingsSection(ui, layout, parent, id)
+    -- Rounded sections in hosted pages start at the page's top-left and stack
+    -- downward; future migrated pages should use this helper for that layout.
+    parent.layoutHorizontalAlign = "LEFT"
+    local sectionFrame = CreateFrame("Frame", nil, parent)
+    sectionFrame:SetHeight(1)
+    layout:AddContent(parent, sectionFrame, { fillWidth = false })
+    sectionFrame.layoutPreferredWidth = ScreenPixelsToUIUnits(
+        HUDCRAFT_SETTINGS_SECTION_WIDTH_PIXELS, sectionFrame)
+
+    local section = layout:Section(sectionFrame, id, {
+        border = false,
+        borderGeometry = {
+            contentInsets = { left = 5, right = 5, top = 5, bottom = 10 },
+        },
+    })
+    section:SetPoint("TOPLEFT", sectionFrame, "TOPLEFT")
+    sectionFrame.layoutMeasureHeight = function()
+        sectionFrame:SetWidth(sectionFrame.layoutPreferredWidth)
+        section:SetWidth(sectionFrame.layoutPreferredWidth)
+        layout:ReflowSection(section)
+        local height = math.max(1, section:GetHeight())
+        sectionFrame:SetHeight(height)
+        return height
+    end
+
+    local surface = ui.NineSlice:CreateFrameSurface(section, section, {
+        treatment = "rounded",
+        borderTreatment = "pixel2RoundedBorder",
+        canvasTreatment = "pixel12RoundedCanvas",
+        borderOpacity = 100,
+        canvasOpacity = 100,
+    })
+    local function RefreshSurfaceTint(target)
+        local canvas = ui.WindowStyles:GetMainCanvasColor(target)
+        local border = ui.WindowStyles:ResolveColor("interactionAccent_4", target)
+        surface:SetCanvasTint(canvas[1], canvas[2], canvas[3])
+        surface:SetBorderTint(border[1], border[2], border[3])
+    end
+    RefreshSurfaceTint(section)
+    ui.WindowStyles:RegisterVisual(section, RefreshSurfaceTint)
+    return section
 end
 
 StaticPopupDialogs["HUDCRAFT_DELETE_GROUP"] = {
@@ -56,22 +113,106 @@ function addon:CreateSettingsWindow()
     local ui = self.UI
     local geometry = ui.WindowStyles.GeometryDefaults or {}
     local navGap = tonumber(geometry.navigationGap) or 10
-    local mainHeight = tonumber(geometry.navigationItemHeight) or 28
     local subpageHeight = tonumber(geometry.navigationItemHeight) or 28
+    local function UseSquareActionButtonSurface(content)
+        local button = content and content.Button
+        local surface = button and button.nineSliceSurface
+        if surface and surface.SetTreatments then
+            surface:SetTreatments("pixel2SquareBorder", "pixel12SquareCanvas")
+            if button._tbuVisualStateApplier then
+                button._tbuVisualStateApplier(button, button:IsMouseOver())
+            end
+        end
+        return content
+    end
     ui.WindowStyles:SetConsumerPreset(self.name, HUDCraftDB.styles.settings)
+    ui.WindowStyles:SetConsumerLegacyBordersEnabled(
+        self.name, HUDCRAFT_SETTINGS_LEGACY_BORDERS_ENABLED)
     local window = ui.WindowFrame:Create({
         id = "settings",
         title = "hudcraft",
         owner = self.name,
         sizing = {
             initial = { width = 620, height = 440 },
-            minimum = { width = 400, height = 500 },
-            position = { x = -290, y = 0 },
+            minimum = {
+                width = ScreenPixelsToUIUnits(650, UIParent),
+                height = ScreenPixelsToUIUnits(600, UIParent),
+            },
+            position = {
+                x = 220, y = -80,
+                anchor = { point = "TOPLEFT", relativePoint = "TOPLEFT" },
+                settleToTopLeft = true,
+            },
         },
         interaction = { resize = { corner = true } },
-        frameHeader = { controls = { close = true, minimize = true } },
+        frameHeader = {
+            placement = "inside",
+            collapseMode = "resize",
+            height = 50,
+            collapsedWidth = ScreenPixelsToUIUnits(225, UIParent),
+            collapsedHeight = 50,
+            collapsedMinimum = { width = ScreenPixelsToUIUnits(225, UIParent), height = 50 },
+            collapsedSurfaceTreatments = {
+                border = "pixel2RoundedBorder",
+                canvas = "pixel12RoundedCanvas",
+            },
+            buttonOptions = {
+                visualSizePixels = 25,
+                hitWidthPixels = 28,
+                hitHeightPixels = 28,
+            },
+            controls = { close = true, minimize = true },
+        },
+        surface = {
+            frameBorder = "none",
+            background = { color = { 0, 0, 0 }, opacity = 0 },
+            nineSlice = {
+                treatment = "rounded",
+                borderTreatment = "pixel2RoundedBorder",
+                canvasTreatment = "pixel12RoundedCanvas",
+                cornerWidth = 25,
+                cornerHeight = 25,
+                edgeThickness = 25,
+                borderOpacity = 100,
+                canvasOpacity = 98,
+            },
+        },
     })
+    local title = window.frameHeader and window.frameHeader.label
+    if title then
+        local fontPath, _, fontFlags = title:GetFont()
+        if fontPath then title:SetFont(fontPath, 20, fontFlags or "") end
+    end
     self.settingsWindow = window
+    local settingsBodyWasShown
+    local motionNotice = window:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    motionNotice:SetPoint("CENTER", window, "CENTER", 0, 0)
+    motionNotice:SetText("Under Construction")
+    local motionNoticeFont, _, motionNoticeFlags = motionNotice:GetFont()
+    if motionNoticeFont then
+        motionNotice:SetFont(motionNoticeFont, 20, motionNoticeFlags or "")
+    end
+    motionNotice:SetTextColor(unpack(ui.WindowStyles:GetTextColor("textInteractionAccentColor", window)))
+    motionNotice:Hide()
+    if window.AddMotionStateListener then
+        window:AddMotionStateListener(function(_, isMoving, isResizing)
+            local motionActive = isMoving or isResizing
+            if motionActive then
+                if settingsBodyWasShown == nil then
+                    settingsBodyWasShown = window.content:IsShown()
+                end
+                if settingsBodyWasShown then
+                    window.content:Hide()
+                    motionNotice:Show()
+                end
+            elseif settingsBodyWasShown ~= nil then
+                motionNotice:Hide()
+                if settingsBodyWasShown then window.content:Show() end
+                settingsBodyWasShown = nil
+            end
+        end)
+    end
+    self.settingsLayoutMode = "sidebar"
 
     local escapeFrameName = "HUDCraftSettingsWindow"
     _G[escapeFrameName] = window
@@ -88,26 +229,36 @@ function addon:CreateSettingsWindow()
         end
     end
 
-    local mainNavigation = CreateFrame("Frame", nil, window.content)
-    mainNavigation:SetPoint("TOPLEFT", window.content, "TOPLEFT", 0, 0)
-    mainNavigation:SetPoint("TOPRIGHT", window.content, "TOPRIGHT", 0, 0)
-    mainNavigation:SetHeight(mainHeight + (tonumber(geometry.navigationEdgeInset) or 5))
-
-    local subpageNavigation = CreateFrame("Frame", nil, window.content)
-    subpageNavigation:SetPoint("TOPLEFT", mainNavigation, "BOTTOMLEFT", 0, -navGap)
-    subpageNavigation:SetPoint("TOPRIGHT", mainNavigation, "BOTTOMRIGHT", 0, -navGap)
-    subpageNavigation:SetHeight(subpageHeight)
+    local sidebarNavigation = CreateFrame("Frame", nil, window.content)
+    sidebarNavigation:SetPoint("TOPLEFT", window.content, "TOPLEFT", 0, 0)
+    sidebarNavigation:SetPoint("BOTTOMLEFT", window.content, "BOTTOMLEFT", 0, 0)
+    sidebarNavigation:SetWidth(ScreenPixelsToUIUnits(250, sidebarNavigation))
+    local sidebarDivider = ui.NineSlice:CreateBorderEdge(sidebarNavigation, "right", {
+        treatment = "pixel2SquareBorder",
+        edgeThickness = 2,
+        layer = "BORDER",
+    })
+    if sidebarDivider then
+        ui.WindowStyles:RegisterVisual(sidebarDivider, function(target)
+            target:SetVertexColor(unpack(ui.WindowStyles:GetSubpageUnderlineColor(window.content)))
+        end)
+        sidebarDivider:SetVertexColor(unpack(ui.WindowStyles:GetSubpageUnderlineColor(window.content)))
+    end
 
     local pageArea = CreateFrame("Frame", nil, window.content)
-    pageArea:SetPoint("TOPLEFT", subpageNavigation, "BOTTOMLEFT", 0, -2)
-    pageArea:SetPoint("BOTTOMRIGHT", window.content, "BOTTOMRIGHT", 0, 0)
+    pageArea:SetPoint("TOPLEFT", sidebarNavigation, "TOPRIGHT", navGap, 0)
+    local function ApplyPageAreaBottomInset()
+        pageArea:SetPoint("BOTTOMRIGHT", window.content, "BOTTOMRIGHT", 0,
+            ScreenPixelsToUIUnits(SETTINGS_PAGE_BOTTOM_INSET_PIXELS, pageArea))
+    end
+    ApplyPageAreaBottomInset()
+    window.content:HookScript("OnSizeChanged", ApplyPageAreaBottomInset)
 
-    local mainButtons, subpageButtons, pageFrames = {}, {}, {}
+    local pageFrames = {}
+    local sidebarButtons = {}
     for _, page in ipairs(PAGES) do
         local pageId = page.id
-        local defaultSubpageId = page.subpages[1].id
         pageFrames[pageId] = {}
-        subpageButtons[pageId] = {}
         for _, subpage in ipairs(page.subpages) do
             local subpageId = subpage.id
             local content = CreateFrame("Frame", nil, pageArea)
@@ -117,7 +268,7 @@ function addon:CreateSettingsWindow()
                 local layout = ui.SettingsLayout
                 local controls = ui.SettingsControls
                 local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-welcome")
-                flow.layoutHorizontalAlign = "CENTER"
+                flow.layoutHorizontalAlign = "LEFT"
                 local function AddAreaHeader(parent, text, centered)
                     local label
                     if centered then
@@ -153,6 +304,7 @@ function addon:CreateSettingsWindow()
                         widthMode = "auto",
                         autoHeight = true,
                     })
+                    UseSquareActionButtonSurface(item)
                     layout:AddContent(actionColumn, item, {
                         role = "button",
                         fillWidth = false,
@@ -164,16 +316,8 @@ function addon:CreateSettingsWindow()
                     local columns = layout:Columns(row, 2, { leftId, rightId })
                     return columns[1], columns[2]
                 end
-                local function NewSection(id, title, summary, centered)
-                    local section = layout:BorderedSection(flow, id, {
-                        treatment = "rounded",
-                        edgeSize = 24,
-                        borderColor = "interactionAccent_4",
-                    })
-                    layout:AddContent(flow, section, {
-                        fillWidth = true,
-                        maxWidth = 1000,
-                    })
+                local function NewRoundedSection(id, title, summary, centered)
+                    local section = CreateRoundedSettingsSection(ui, layout, flow, id)
                     local titleHeader
                     if centered then
                         titleHeader = AddCenteredHeader(section, title)
@@ -186,7 +330,7 @@ function addon:CreateSettingsWindow()
                     return section, titleHeader
                 end
 
-                local addonInfo = NewSection("addon-information", "Addon Information", nil, true)
+                local addonInfo = NewRoundedSection("addon-information", "Addon Information", nil, true)
                 AddText(addonInfo,
                     "hudcraft is a lightweight information HUD for WoW Forever. It works " ..
                     "alongside your existing interface, focusing on useful information " ..
@@ -238,7 +382,7 @@ function addon:CreateSettingsWindow()
                     })
                 end)
 
-                local whatsNew = NewSection("whats-new", "What's New", nil, true)
+                local whatsNew = NewRoundedSection("whats-new", "What's New", nil, true)
                 AddText(whatsNew,
                     "- Custom color picker accessed by clicking the color swatch on color inputs.\n" ..
                     "- Group overrides expanded to include custom hover and interaction colors.\n" ..
@@ -246,7 +390,7 @@ function addon:CreateSettingsWindow()
                     "- Text size changes to account for lower resolutions (Future update for more customization on this).",
                     false, "LEFT")
 
-                local versionSection = NewSection("version-installation",
+                local versionSection = NewRoundedSection("version-installation",
                     "hudcraft Version", "Current build information for troubleshooting.", true)
                 AddCenteredHeader(versionSection, "Installed Build")
                 local installedVersion = C_AddOns.GetAddOnMetadata(addonName, "Version") or "Unknown"
@@ -256,7 +400,7 @@ function addon:CreateSettingsWindow()
                     "When reporting a bug or sharing feedback, include your installed version.",
                     false, "CENTER")
 
-                local commandSection, commandHeader = NewSection("chat-commands", "Chat Commands",
+                local commandSection, commandHeader = NewRoundedSection("chat-commands", "Chat Commands",
                     nil, true)
                 AddText(commandSection, table.concat(self.commandHelpLines or {}, "\n"), false, "LEFT")
 
@@ -267,7 +411,6 @@ function addon:CreateSettingsWindow()
                 local styles = ui.WindowStyles
                 local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-global-styles")
                 local scroll, pageContent, scrollbar = host.scroll, host.content, host.scrollbar
-                flow.layoutHorizontalAlign = "CENTER"
 
                 local function AddHeader(parent, text)
                     return layout:AreaHeader(parent, text)
@@ -281,10 +424,8 @@ function addon:CreateSettingsWindow()
                     return layout:Columns(row, 2, { leftId, rightId })
                 end
                 local function NewSection(id, title)
-                    local section = layout:Section(flow, "hudcraft-global-styles-" .. id, {
-                        border = false,
-                    })
-                    layout:AddContent(flow, section, { fillWidth = true, maxWidth = 1000 })
+                    local section = CreateRoundedSettingsSection(ui, layout, flow,
+                        "hudcraft-global-styles-" .. id)
                     AddHeader(section, title)
                     return section
                 end
@@ -309,9 +450,7 @@ function addon:CreateSettingsWindow()
                 end
 
                 local styleSection = NewSection("styles", "Styles")
-                local styleColumns = AddColumns(styleSection, "style-selectors",
-                    "settings-style", "group-style")
-                AddControl(styleColumns[1], controls.AddDropdownContent(styleColumns[1],
+                AddControl(styleSection, controls.AddDropdownContent(styleSection,
                     "Settings panel style", styleOptions,
                     function()
                         local current = HUDCraftDB.styles.settings
@@ -323,7 +462,15 @@ function addon:CreateSettingsWindow()
                         styles:SetConsumerPreset(self.name, value)
                     end), "dropdown")
 
-                AddControl(styleColumns[2], controls.AddDropdownContent(styleColumns[2],
+                local framesSection = NewSection("frames", "Frames")
+                local framesRow = layout:Row(framesSection, "hudcraft-global-frames-row", { flow = true })
+                layout:AddContent(framesSection, framesRow, { fillWidth = true })
+                local frameColumns = layout:Columns(framesRow, 3, {
+                    "hudcraft-global-frames-group-style",
+                    "hudcraft-global-frames-size",
+                    "hudcraft-global-frames-shape",
+                })
+                AddControl(frameColumns[1], controls.AddDropdownContent(frameColumns[1],
                     "Group style", styleOptions,
                     function()
                         local current = HUDCraftDB.styles.groups
@@ -334,6 +481,35 @@ function addon:CreateSettingsWindow()
                         HUDCraftDB.styles.groups = value
                         self:ApplyAllGroupAppearances()
                         ui:RefreshAll()
+                    end), "dropdown")
+
+                local frameSizeOptions = {
+                    { name = "1 pixel", value = 1 },
+                    { name = "2 pixels", value = 2 },
+                    { name = "6 pixels", value = 6 },
+                }
+                AddControl(frameColumns[2], controls.AddDropdownContent(frameColumns[2],
+                    "Frame size", frameSizeOptions,
+                    function() return HUDCraftDB.styles.frames.size end,
+                    function(value)
+                        value = tonumber(value)
+                        if value ~= 1 and value ~= 2 and value ~= 6 then return end
+                        HUDCraftDB.styles.frames.size = value
+                        self:ApplyAllGroupAppearances()
+                    end), "dropdown")
+
+                local frameShapeOptions = {
+                    { name = "Square", value = "square" },
+                    { name = "Rounded", value = "rounded" },
+                    { name = "Chamfered", value = "chamfered" },
+                }
+                AddControl(frameColumns[3], controls.AddDropdownContent(frameColumns[3],
+                    "Corner style", frameShapeOptions,
+                    function() return HUDCraftDB.styles.frames.shape end,
+                    function(value)
+                        if value ~= "square" and value ~= "rounded" and value ~= "chamfered" then return end
+                        HUDCraftDB.styles.frames.shape = value
+                        self:ApplyAllGroupAppearances()
                     end), "dropdown")
 
                 local controlsSection = NewSection("groups", "Groups")
@@ -411,15 +587,13 @@ function addon:CreateSettingsWindow()
                 local colorFactory = ui.ColorFactory
                 local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-style-overrides")
                 local scroll, pageContent, scrollbar = host.scroll, host.content, host.scrollbar
-                flow.layoutHorizontalAlign = "CENTER"
+                flow.layoutHorizontalAlign = "LEFT"
 
                 local function AddHeader(parent, text)
                     return layout:AreaHeader(parent, text)
                 end
-                local section = layout:Section(flow, "hudcraft-group-style-overrides", {
-                    border = true,
-                })
-                layout:AddContent(flow, section, { fillWidth = true, maxWidth = 1000 })
+                local section = CreateRoundedSettingsSection(ui, layout, flow,
+                    "hudcraft-group-style-overrides")
                 AddHeader(section, "Group Style Overrides")
 
                 local overrides = HUDCraftDB.styles.groupOverrides
@@ -511,6 +685,7 @@ function addon:CreateSettingsWindow()
                         self:ApplyAllGroupAppearances()
                         ui:RefreshAll()
                     end, { widthMode = "auto" })
+                UseSquareActionButtonSurface(clearOverridesButton)
                 layout:AddContent(resetColumns[1], clearOverridesButton, { role = "button" })
 
                 BindHostedPage(ui, host)
@@ -518,37 +693,30 @@ function addon:CreateSettingsWindow()
                 local layout = ui.SettingsLayout
                 local controls = ui.SettingsControls
                 local metrics = layout.Metrics
-                local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-group-creation")
+                local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-group-creation", {
+                    deferViewportMeasureUntilResizeEnd = true,
+                })
                 local scroll, pageContent, scrollbar = host.scroll, host.content, host.scrollbar
-                flow.layoutHorizontalAlign = "CENTER"
+                flow.layoutHorizontalAlign = "LEFT"
 
-                local managementPanel = layout:Container(flow, "hudcraft-group-creation-panel")
-                layout:AddContent(flow, managementPanel, { fillWidth = true, maxWidth = 1000 })
-
-                local groupsSection = layout:Section(managementPanel, "hudcraft-group-creation-list", {
-                    border = false,
-                })
-                layout:AddContent(managementPanel, groupsSection, { fillWidth = true })
-                local actionsSection = layout:Section(managementPanel, "hudcraft-group-creation-actions", {
-                    border = false,
-                })
-                layout:AddContent(managementPanel, actionsSection, { fillWidth = true })
-                local notepadsSection = layout:Section(managementPanel, "hudcraft-notepad-creation-list", {
-                    border = false,
-                })
-                layout:AddContent(managementPanel, notepadsSection, { fillWidth = true })
-                local notepadActionsSection = layout:Section(managementPanel, "hudcraft-notepad-creation-actions", {
-                    border = false,
-                })
-                layout:AddContent(managementPanel, notepadActionsSection, { fillWidth = true })
+                local groupsSection = CreateRoundedSettingsSection(ui, layout, flow,
+                    "hudcraft-group-creation-list")
+                local notepadsSection = CreateRoundedSettingsSection(ui, layout, flow,
+                    "hudcraft-notepad-creation-list")
                 layout:AreaHeader(groupsSection, "Groups")
                 layout:AreaHeader(notepadsSection, "Notepads")
+                local groupRowsContainer = layout:Container(groupsSection,
+                    "hudcraft-group-creation-rows")
+                layout:AddContent(groupsSection, groupRowsContainer, { fillWidth = true })
+                local notepadRowsContainer = layout:Container(notepadsSection,
+                    "hudcraft-notepad-creation-rows")
+                layout:AddContent(notepadsSection, notepadRowsContainer, { fillWidth = true })
                 local groupRows, groupInputs = {}, {}
                 local notepadRows, notepadInputs = {}, {}
 
                 local function CreateGroupRow(groupId, group)
                     local isNotepad = group.kind == "notepad"
-                    local parent = isNotepad and notepadsSection or groupsSection
+                    local parent = isNotepad and notepadRowsContainer or groupRowsContainer
                     local row = layout:Row(parent, (isNotepad and "hudcraft-notepad-row-" or "hudcraft-group-row-") .. tostring(groupId), {
                         flow = true,
                     })
@@ -598,10 +766,8 @@ function addon:CreateSettingsWindow()
                             return true
                         end)
                     nameInput.label:Hide()
-                    nameInput.editBox:ClearAllPoints()
-                    nameInput.editBox:SetPoint("TOPLEFT", nameInput, "TOPLEFT", 0, 0)
-                    nameInput.editBox:SetPoint("BOTTOMRIGHT", nameInput, "BOTTOMRIGHT", 0, 0)
-                    nameInput:SetHeight(nameInput.editBox:GetHeight())
+                    -- Preserve the helper's fixed field height and normal top
+                    -- anchor; hiding the label needn't stretch into its slot.
                     nameInput.editBox:SetText(self:GetGroupName(groupId))
                     nameInput.editBox:HookScript("OnTextChanged", function(editBox, userInput)
                         if not userInput then return end
@@ -643,11 +809,11 @@ function addon:CreateSettingsWindow()
                 local emptyGroupsText = groupsSection:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
                 emptyGroupsText:SetJustifyH("LEFT")
                 emptyGroupsText:SetText("No Groups have been added.")
-                layout:AddContent(groupsSection, emptyGroupsText, { role = "notes" })
+                layout:AddContent(groupRowsContainer, emptyGroupsText, { role = "notes" })
 
-                local createGroupRow = layout:Row(actionsSection,
+                local createGroupRow = layout:Row(groupsSection,
                     "hudcraft-add-group-row", { flow = true })
-                layout:AddContent(actionsSection, createGroupRow, { fillWidth = true })
+                layout:AddContent(groupsSection, createGroupRow, { fillWidth = true })
                 local createGroupColumn = layout:Columns(createGroupRow, 1,
                     { "hudcraft-add-group-column" }, { horizontalAlign = "CENTER" })[1]
                 local createGroupButton = controls.AddActionButtonContent(createGroupColumn,
@@ -661,14 +827,15 @@ function addon:CreateSettingsWindow()
                             input.editBox:HighlightText()
                         end
                     end, { widthMode = "auto" })
+                UseSquareActionButtonSurface(createGroupButton)
                 layout:AddContent(createGroupColumn, createGroupButton, {
                     role = "button",
                     fillWidth = false,
                 })
 
-                local notepadButtonRow = layout:Row(notepadActionsSection,
+                local notepadButtonRow = layout:Row(notepadsSection,
                     "hudcraft-add-notepad-buttons", { flow = true })
-                layout:AddContent(notepadActionsSection, notepadButtonRow, { fillWidth = true })
+                layout:AddContent(notepadsSection, notepadButtonRow, { fillWidth = true })
                 local notepadButtonColumns = layout:Columns(notepadButtonRow, 2, {
                     "hudcraft-add-account-notepad-column",
                     "hudcraft-add-character-notepad-column",
@@ -684,6 +851,7 @@ function addon:CreateSettingsWindow()
                             input.editBox:HighlightText()
                         end
                     end, { widthMode = "auto" })
+                    UseSquareActionButtonSurface(button)
                     layout:AddContent(parent, button, { role = "button", fillWidth = false })
                     return button
                 end
@@ -723,6 +891,11 @@ function addon:CreateSettingsWindow()
                         if not present[groupId] then row:Hide() end
                     end
                     emptyGroupsText:SetShown(groupCount == 0)
+
+                    -- Adding/removing rows and toggling the empty-state note
+                    -- changes both rounded section heights. Re-measure the
+                    -- hosted page so the section borders and following section
+                    -- track their updated content, as in ordered-list refreshes.
                     if host.ScheduleMeasure then host.ScheduleMeasure() end
                 end
                 self.groupCreationRefresh = RefreshGroupCreation
@@ -756,6 +929,65 @@ function addon:CreateSettingsWindow()
                 sidebarViewport:SetScrollChild(sidebarScrollContent)
                 local sidebarScrollbar = controls.AttachScrollbar
                     and controls:AttachScrollbar(sidebarHost, sidebarViewport, "inherit", { variant = "slim" })
+                local groupTabViewport = CreateFrame("ScrollFrame", nil, content)
+                groupTabViewport:SetPoint("TOPLEFT", content, "TOPLEFT", 20, 0)
+                groupTabViewport:SetPoint("TOPRIGHT", content, "TOPRIGHT", -20, 0)
+                groupTabViewport:SetHeight(tonumber(ui.WindowStyles.GeometryDefaults.navigationItemHeight) or 28)
+                groupTabViewport:EnableMouseWheel(true)
+                groupTabViewport:SetClipsChildren(true)
+                groupTabViewport:Hide()
+                local groupTabSeparator = ui.NineSlice:CreateBorderEdge(
+                    groupTabViewport, "bottom", {
+                        treatment = "pixel2SquareBorder",
+                        edgeThickness = 2,
+                        layer = "BORDER",
+                    })
+                local function RefreshGroupTabSeparator(target)
+                    target:SetVertexColor(unpack(
+                        ui.WindowStyles:GetSubpageUnderlineColor(content)))
+                end
+                RefreshGroupTabSeparator(groupTabSeparator)
+                ui.WindowStyles:RegisterVisual(groupTabSeparator, RefreshGroupTabSeparator)
+                local groupTabContent = CreateFrame("Frame", nil, groupTabViewport)
+                groupTabContent:SetSize(1, groupTabViewport:GetHeight())
+                groupTabViewport:SetScrollChild(groupTabContent)
+                local groupTabButtons, groupTabOffsets = {}, {}
+                local function CreateGroupTabArrow(label, direction)
+                    local button = CreateFrame("Button", nil, content)
+                    button:SetSize(18, groupTabViewport:GetHeight())
+                    local text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                    text:SetPoint("CENTER", button, "CENTER", 0, 0)
+                    text:SetText(label)
+                    ui.WindowStyles:RegisterVisual(text, function(target)
+                        target:SetTextColor(unpack(ui.WindowStyles:GetTextColor("primary", content)))
+                    end)
+                    button:SetScript("OnClick", function()
+                        local maximum = groupTabViewport:GetHorizontalScrollRange() or 0
+                        local current = groupTabViewport:GetHorizontalScroll() or 0
+                        groupTabViewport:SetHorizontalScroll(math.max(0, math.min(maximum,
+                            current + direction * math.max(80, groupTabViewport:GetWidth() - 32))))
+                    end)
+                    button:Hide()
+                    return button
+                end
+                local groupTabLeft = CreateGroupTabArrow("<", -1)
+                local groupTabRight = CreateGroupTabArrow(">", 1)
+                groupTabLeft:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+                groupTabRight:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
+                local function RefreshGroupTabArrows()
+                    local maximum = groupTabViewport:GetHorizontalScrollRange() or 0
+                    local current = groupTabViewport:GetHorizontalScroll() or 0
+                    groupTabLeft:SetShown(maximum > 1 and current > 0)
+                    groupTabRight:SetShown(maximum > 1 and current < maximum)
+                end
+                groupTabViewport:SetScript("OnMouseWheel", function(_, delta)
+                    local maximum = groupTabViewport:GetHorizontalScrollRange() or 0
+                    local current = groupTabViewport:GetHorizontalScroll() or 0
+                    groupTabViewport:SetHorizontalScroll(math.max(0, math.min(maximum,
+                        current - delta * 60)))
+                    RefreshGroupTabArrows()
+                end)
+                groupTabViewport:HookScript("OnHorizontalScroll", RefreshGroupTabArrows)
                 local sidebarDivider = ui.WindowStyles:CreateFlatTexture(sidebarHost, "BORDER",
                     ui.WindowStyles:GetSubpageUnderlineColor(content))
                 if sidebarDivider then
@@ -777,6 +1009,7 @@ function addon:CreateSettingsWindow()
 
                 local entries, selectedGroupId = {}, nil
                 local RefreshGroupManagement
+                local SyncGroupTabs
                 local navigation, notepadNavigation, groupsNavigationHeader, notepadNavigationHeader
                 local navigationOrderSignature
                 local navigationContentHeight = 0
@@ -815,13 +1048,34 @@ function addon:CreateSettingsWindow()
                             dividerClearance, 0)
                     end
                     scroll:ClearAllPoints()
-                    scroll:SetPoint("TOPLEFT", sidebarColumn, "TOPRIGHT", sidebarContentGap, 0)
+                    if self.settingsLayoutMode == "sidebar" then
+                        scroll:SetPoint("TOPLEFT", groupTabViewport, "BOTTOMLEFT", 0, -sidebarContentGap)
+                    else
+                        scroll:SetPoint("TOPLEFT", sidebarColumn, "TOPRIGHT", sidebarContentGap, 0)
+                    end
                     scroll:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT",
                         -(tonumber(controls.ScrollbarGutterWidth) or 12), 0)
                     if sidebarScrollbar and sidebarScrollbar.RefreshVisibility then
                         sidebarScrollbar:RefreshVisibility()
                     end
+                    if self.settingsLayoutMode == "sidebar" then
+                        groupTabContent:SetHeight(groupTabViewport:GetHeight())
+                        groupTabViewport:UpdateScrollChildRect()
+                        RefreshGroupTabArrows()
+                    end
                 end
+
+                local function ApplyGroupLayoutMode(mode)
+                    local useSidebar = mode == "sidebar"
+                    sidebarHost:SetShown(not useSidebar)
+                    groupTabViewport:SetShown(useSidebar)
+                    if not useSidebar then
+                        groupTabLeft:Hide()
+                        groupTabRight:Hide()
+                    end
+                    ApplySidebarWidth()
+                end
+                content.SetLayoutMode = function(_, mode) ApplyGroupLayoutMode(mode) end
 
                 local function ScrollSidebar(_, delta)
                     local current = sidebarViewport:GetVerticalScroll() or 0
@@ -867,6 +1121,120 @@ function addon:CreateSettingsWindow()
                     selectedGroupId = groupId
                     if RefreshGroupManagement then RefreshGroupManagement() end
                 end
+
+                local groupTabActiveSegment = CreateFrame("Frame", nil, groupTabContent)
+                groupTabActiveSegment:Hide()
+                local groupTabActiveEdge = ui.NineSlice:CreateBorderEdge(
+                    groupTabActiveSegment, "bottom", {
+                        treatment = "pixel2SquareBorder",
+                        edgeThickness = 2,
+                        layer = "BORDER",
+                    })
+                local function RefreshGroupTabActiveSegment()
+                    local button = groupTabButtons[selectedGroupId]
+                    local offset = groupTabOffsets[selectedGroupId]
+                    if not button or not offset or not button.label then
+                        groupTabActiveSegment:Hide()
+                        return
+                    end
+
+                    -- Match the interaction accent used for emphasized settings text.
+                    local width = button.GetLabelWidth and button:GetLabelWidth() or 0
+                    local inset = tonumber(button._tbuLabelHorizontalInset) or 3
+                    groupTabActiveSegment:ClearAllPoints()
+                    groupTabActiveSegment:SetPoint("TOPLEFT", groupTabContent, "TOPLEFT",
+                        offset.left + inset, 0)
+                    groupTabActiveSegment:SetSize(math.max(1, width), groupTabViewport:GetHeight())
+                    groupTabActiveEdge:SetVertexColor(unpack(
+                        ui.WindowStyles:GetTextColor("textInteractionAccentColor", button.label)))
+                    groupTabActiveSegment:Show()
+                end
+                ui.WindowStyles:RegisterVisual(groupTabActiveSegment, RefreshGroupTabActiveSegment)
+
+                local function LayoutGroupTabs(groupIds, notepadIds)
+                    local tabHeight = groupTabViewport:GetHeight()
+                    local firstGroupId = groupIds[1]
+                    local firstTabId = firstGroupId or notepadIds[1]
+                    local sampleButton = firstTabId and groupTabButtons[firstTabId]
+                    local labelInset = sampleButton
+                        and tonumber(sampleButton._tbuLabelHorizontalInset) or 3
+                    -- NavigationControls labels have equal side insets. Subtract
+                    -- those from the target text gap so labels stay about 15px apart.
+                    local gap = math.max(0,
+                        ScreenPixelsToUIUnits(15, groupTabViewport) - labelInset * 2)
+                    local x = 0
+                    local function PlaceTab(groupId)
+                        local button = groupTabButtons[groupId]
+                        if not button then return end
+                        local width = math.max(1, button:GetContentWidth())
+                        button:SetSize(width, tabHeight)
+                        button:ClearAllPoints()
+                        button:SetPoint("TOPLEFT", groupTabContent, "TOPLEFT", x, 0)
+                        groupTabOffsets[groupId] = { left = x, width = width }
+                        x = x + width + gap
+                    end
+                    for _, groupId in ipairs(groupIds) do PlaceTab(groupId) end
+                    for _, groupId in ipairs(notepadIds) do PlaceTab(groupId) end
+                    if x > 0 then x = x - gap end
+                    groupTabContent:SetSize(math.max(1, x), tabHeight)
+                    groupTabViewport:UpdateScrollChildRect()
+                end
+
+                SyncGroupTabs = function(groupIds, notepadIds, rebuild)
+                    if rebuild then
+                        for _, button in pairs(groupTabButtons) do button:Hide() end
+                        groupTabButtons, groupTabOffsets = {}, {}
+                        local tabHeight = groupTabViewport:GetHeight()
+                        local function AddGroupTab(groupId)
+                            local button = ui.NavigationControls:AddSubpageNavigationButton(
+                                groupTabContent, self:GetGroupName(groupId), {
+                                    width = 1,
+                                    height = tabHeight,
+                                    showIndicator = false,
+                                    onClick = function() SelectGroup(groupId) end,
+                                })
+                            local fontPath, _, fontFlags = button.label:GetFont()
+                            if fontPath then
+                                button.label:SetFont(fontPath, SETTINGS_SIDEBAR_PAGE_FONT_SIZE,
+                                    fontFlags or "")
+                            end
+                            groupTabButtons[groupId] = button
+                        end
+                        for _, groupId in ipairs(groupIds) do AddGroupTab(groupId) end
+                        for _, groupId in ipairs(notepadIds) do AddGroupTab(groupId) end
+                        groupTabViewport:SetHorizontalScroll(0)
+                    else
+                        for _, groupId in ipairs(groupIds) do
+                            local button = groupTabButtons[groupId]
+                            if button then button:SetLabel(self:GetGroupName(groupId)) end
+                        end
+                        for _, groupId in ipairs(notepadIds) do
+                            local button = groupTabButtons[groupId]
+                            if button then button:SetLabel(self:GetGroupName(groupId)) end
+                        end
+                    end
+
+                    LayoutGroupTabs(groupIds, notepadIds)
+
+                    for groupId, button in pairs(groupTabButtons) do
+                        button:SetSelected(groupId == selectedGroupId)
+                    end
+                    RefreshGroupTabActiveSegment()
+                    local target = groupTabOffsets[selectedGroupId]
+                    if target then
+                        local current = groupTabViewport:GetHorizontalScroll() or 0
+                        local viewportWidth = groupTabViewport:GetWidth() or 1
+                        if target.width >= viewportWidth then
+                            groupTabViewport:SetHorizontalScroll(target.left)
+                        elseif target.left < current then
+                            groupTabViewport:SetHorizontalScroll(target.left)
+                        elseif target.left + target.width > current + viewportWidth then
+                            groupTabViewport:SetHorizontalScroll(target.left + target.width - viewportWidth)
+                        end
+                    end
+                    RefreshGroupTabArrows()
+                end
+
                 self.SelectGroupManagementGroup = function(_, groupId)
                     if not HUDCraftDB.groups.byId[groupId] then return false end
                     SelectGroup(groupId)
@@ -917,11 +1285,8 @@ function addon:CreateSettingsWindow()
                 end
 
                 local function CreateGroupManagementPage(groupId, groupPage, group)
-                    local settingsSection = layout:Section(groupPage,
-                        "hudcraft-group-settings-general-" .. tostring(groupId), {
-                            border = false,
-                        })
-                    layout:AddContent(groupPage, settingsSection, { fillWidth = true, maxWidth = 1000 })
+                    local settingsSection = CreateRoundedSettingsSection(ui, layout, groupPage,
+                        "hudcraft-group-settings-general-" .. tostring(groupId))
                     layout:AreaHeader(settingsSection,
                         group.kind == "notepad" and "Notepad Settings" or "Group Settings")
 
@@ -1011,13 +1376,15 @@ function addon:CreateSettingsWindow()
                         { role = "control", fillWidth = true })
                     end
 
-                    layout:AreaHeader(settingsSection, "Style")
+                    local styleControlSection = CreateRoundedSettingsSection(ui, layout, groupPage,
+                        "hudcraft-group-settings-style-controls-" .. tostring(groupId))
+                    layout:AreaHeader(styleControlSection, "Style")
                     local styleChoices = {
                         { name = "Global style", value = "global" },
                         { name = "Custom style", value = "custom" },
                     }
                     local stylePicker
-                    local styleMode = controls.AddRadioSelectorContent(settingsSection,
+                    local styleMode = controls.AddRadioSelectorContent(styleControlSection,
                         "", styleChoices,
                         function()
                             local current = HUDCraftDB.groups.byId[groupId]
@@ -1034,9 +1401,9 @@ function addon:CreateSettingsWindow()
                             self:ApplyGroupAppearance(groupId)
                             if host.ScheduleMeasure then host.ScheduleMeasure() end
                         end)
-                    layout:AddContent(settingsSection, styleMode, { role = "control", fillWidth = true })
+                    layout:AddContent(styleControlSection, styleMode, { role = "control", fillWidth = true })
 
-                    stylePicker = controls.AddDropdownContent(settingsSection, "Style", styleOptions,
+                    stylePicker = controls.AddDropdownContent(styleControlSection, "Style", styleOptions,
                         function()
                             local current = HUDCraftDB.groups.byId[groupId]
                             local value = current and current.customStyle
@@ -1049,14 +1416,14 @@ function addon:CreateSettingsWindow()
                             self:ApplyGroupAppearance(groupId)
                         end)
                     stylePicker:SetShown(group.useGlobalStyle == false)
-                    layout:AddContent(settingsSection, stylePicker, { role = "control", fillWidth = true })
+                    layout:AddContent(styleControlSection, stylePicker, { role = "control", fillWidth = true })
 
                     if group.kind == "notepad" then
                         local textSizeValues = { 10, 12, 14, 16, 18, 20 }
                         local function FormatNotepadTextSize(value)
                             return tostring(value) .. " pt"
                         end
-                        local textSizeSlider = controls.AddSteppedSlider(settingsSection,
+                        local textSizeSlider = controls.AddSteppedSlider(styleControlSection,
                             "Text size", textSizeValues, 0, 0,
                             function()
                                 local current = HUDCraftDB.groups.byId[groupId]
@@ -1072,17 +1439,17 @@ function addon:CreateSettingsWindow()
                                 window:SetNotepadTextSize(value)
                             end,
                             FormatNotepadTextSize)
-                        layout:AddContent(settingsSection, textSizeSlider,
+                        layout:AddContent(styleControlSection, textSizeSlider,
                             { role = "slider", fillWidth = true })
                     end
 
-                    layout:AreaHeader(settingsSection, "Control Panel")
+                    layout:AreaHeader(styleControlSection, "Control Panel")
                     local controlPanelOptions = {
                         { name = "No control panel", value = "never" },
                         { name = "Show control panel on hover", value = "hover" },
                         { name = "Always show control panel", value = "always" },
                     }
-                    local controlPanelPicker = controls.AddDropdownContent(settingsSection,
+                    local controlPanelPicker = controls.AddDropdownContent(styleControlSection,
                         "Control panel", controlPanelOptions,
                         function()
                             local current = HUDCraftDB.groups.byId[groupId]
@@ -1098,7 +1465,7 @@ function addon:CreateSettingsWindow()
                             local window = self.groupFrames and self.groupFrames[groupId]
                             if window then window:SetFrameHeaderVisibility(value) end
                         end)
-                    layout:AddContent(settingsSection, controlPanelPicker, { role = "control", fillWidth = true })
+                    layout:AddContent(styleControlSection, controlPanelPicker, { role = "control", fillWidth = true })
 
                     local controlPanelPositionOptions = {
                         { name = "Above", value = "top" },
@@ -1106,7 +1473,7 @@ function addon:CreateSettingsWindow()
                         { name = "Left", value = "left" },
                         { name = "Right", value = "right" },
                     }
-                    local controlPanelPositionPicker = controls.AddDropdownContent(settingsSection,
+                    local controlPanelPositionPicker = controls.AddDropdownContent(styleControlSection,
                         "Control Panel Location", controlPanelPositionOptions,
                         function()
                             local current = HUDCraftDB.groups.byId[groupId]
@@ -1134,13 +1501,12 @@ function addon:CreateSettingsWindow()
                                 window:SetFrameHeaderPosition(value, anchors[value])
                             end
                         end)
-                    layout:AddContent(settingsSection, controlPanelPositionPicker,
+                    layout:AddContent(styleControlSection, controlPanelPositionPicker,
                         { role = "control", fillWidth = true })
 
                     if group.kind ~= "notepad" then
-                    local modulesSection = layout:Section(groupPage,
+                    local modulesSection = CreateRoundedSettingsSection(ui, layout, groupPage,
                         "hudcraft-group-settings-modules-" .. tostring(groupId))
-                    layout:AddContent(groupPage, modulesSection, { fillWidth = true, maxWidth = 1000 })
                     layout:AreaHeader(modulesSection, "Modules")
                     local row = layout:Row(modulesSection,
                         "hudcraft-group-module-row-" .. tostring(groupId), { flow = true })
@@ -1221,7 +1587,15 @@ function addon:CreateSettingsWindow()
                 end
 
                 local function SyncGroupNavigation(groupIds, notepadIds)
-                    local signature = table.concat(groupIds, "\001") .. "\002" .. table.concat(notepadIds, "\001")
+                    local signatureParts = {}
+                    for _, groupId in ipairs(groupIds) do
+                        signatureParts[#signatureParts + 1] = tostring(groupId) .. "=" .. self:GetGroupName(groupId)
+                    end
+                    signatureParts[#signatureParts + 1] = "\002"
+                    for _, groupId in ipairs(notepadIds) do
+                        signatureParts[#signatureParts + 1] = tostring(groupId) .. "=" .. self:GetGroupName(groupId)
+                    end
+                    local signature = table.concat(signatureParts, "\001")
                     if not navigation or signature ~= navigationOrderSignature then
                         if navigation then
                             navigation:Hide()
@@ -1393,6 +1767,7 @@ function addon:CreateSettingsWindow()
                         end
                         ApplySidebarWidth()
                         if sidebarDivider then sidebarDivider:SetShown(#groupIds > 0 or #notepadIds > 0) end
+                        SyncGroupTabs(groupIds, notepadIds, true)
                         navigationOrderSignature = signature
                     else
                         for index, groupId in ipairs(groupIds) do
@@ -1402,6 +1777,7 @@ function addon:CreateSettingsWindow()
                             notepadNavigation:SetLabel(index, self:GetGroupName(groupId))
                         end
                         ApplySidebarWidth()
+                        SyncGroupTabs(groupIds, notepadIds, false)
                     end
 
                     local selectedIndex
@@ -1422,6 +1798,7 @@ function addon:CreateSettingsWindow()
                         ClearNavigationSelection(navigation)
                         ClearNavigationSelection(notepadNavigation)
                     end
+                    SyncGroupTabs(groupIds, notepadIds, false)
                 end
 
                 RefreshGroupManagement = function()
@@ -1459,6 +1836,7 @@ function addon:CreateSettingsWindow()
                 content:HookScript("OnShow", RefreshGroupManagement)
 
                 RefreshGroupManagement()
+                ApplyGroupLayoutMode(self.settingsLayoutMode)
                 BindHostedPage(ui, host)
             elseif pageId == "groups" and subpageId == "module-settings" then
                 content:HookScript("OnShow", function()
@@ -1472,10 +1850,18 @@ function addon:CreateSettingsWindow()
                 sidebarHost:SetAllPoints(content)
                 local modulePages = {}
                 local moduleNavigation
+                local moduleTabRows = {}
+                local moduleTabButtons = {}
+                local function CreateModuleSettingsSection(parent, id)
+                    return CreateRoundedSettingsSection(ui, layout, parent, id)
+                end
 
                 local function ShowModuleSettings(index)
                     for pageIndex, pageFrame in ipairs(modulePages) do
                         pageFrame:SetShown(pageIndex == index)
+                    end
+                    for pageIndex, button in ipairs(moduleTabButtons) do
+                        button:SetSelected(pageIndex == index)
                     end
                 end
 
@@ -1489,8 +1875,8 @@ function addon:CreateSettingsWindow()
                         id = "notepads",
                         label = "Notepads",
                         buildPage = function(flow)
-                            local section = layout:Section(flow, "hudcraft-notepad-help")
-                            layout:AddContent(flow, section, { fillWidth = true })
+                            local section = CreateModuleSettingsSection(
+                                flow, "hudcraft-notepad-help")
                             layout:AreaHeader(section, "Notepads")
                             local paragraphs = {
                                 {
@@ -1550,6 +1936,56 @@ function addon:CreateSettingsWindow()
                     sidebarHost, moduleNavigationItems, {
                         onSelect = function(index) ShowModuleSettings(index) end,
                     })
+
+                for rowIndex = 1, 2 do
+                    local row = CreateFrame("Frame", nil, content)
+                    row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -((rowIndex - 1) * (subpageHeight + 2)))
+                    row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -((rowIndex - 1) * (subpageHeight + 2)))
+                    row:SetHeight(subpageHeight)
+                    row:Hide()
+                    moduleTabRows[rowIndex] = row
+                end
+                for index, item in ipairs(moduleNavigationItems) do
+                    local selectedIndex = index
+                    local rowIndex = math.ceil(index / 3)
+                    local button = ui.NavigationControls:AddSubpageNavigationButton(
+                        moduleTabRows[rowIndex], item.label, {
+                            width = 1,
+                            height = subpageHeight,
+                            onClick = function() ShowModuleSettings(selectedIndex) end,
+                        })
+                    moduleTabButtons[index] = button
+                end
+                for rowIndex, row in ipairs(moduleTabRows) do
+                    local buttons = {}
+                    local firstIndex = (rowIndex - 1) * 3 + 1
+                    for index = firstIndex, math.min(firstIndex + 2, #moduleTabButtons) do
+                        buttons[#buttons + 1] = moduleTabButtons[index]
+                    end
+                    ui.NavigationControls:LayoutHorizontalButtons(row, buttons, {
+                        kind = "subpage",
+                        height = subpageHeight,
+                        gap = navGap,
+                    })
+                end
+
+                local function ApplyModuleLayoutMode(mode)
+                    local useSidebar = mode == "sidebar"
+                    moduleNavigation:SetShown(not useSidebar)
+                    for _, row in ipairs(moduleTabRows) do row:SetShown(useSidebar) end
+                    for _, modulePage in ipairs(modulePages) do
+                        modulePage:ClearAllPoints()
+                        if useSidebar then
+                            modulePage:SetPoint("TOPLEFT", moduleTabRows[2], "BOTTOMLEFT", 0, -2)
+                        else
+                            modulePage:SetPoint("TOPLEFT", moduleNavigation, "TOPRIGHT", sidebarContentGap, 0)
+                        end
+                        modulePage:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT",
+                            -(tonumber(controls.ScrollbarGutterWidth) or 12), 0)
+                    end
+                end
+                content.SetLayoutMode = function(_, mode) ApplyModuleLayoutMode(mode) end
+
                 self.SelectModuleSettings = function(_, moduleId)
                     for index, item in ipairs(moduleNavigationItems) do
                         if item.id == moduleId then
@@ -1588,6 +2024,7 @@ function addon:CreateSettingsWindow()
                             addon = self,
                             layout = layout,
                             controls = controls,
+                            createRoundedSection = CreateModuleSettingsSection,
                         })
                     elseif type(settingsEntries) == "table" then
                         local entries = settingsEntries
@@ -1638,8 +2075,8 @@ function addon:CreateSettingsWindow()
                         return result
                     end
 
-                    local section = layout:Section(flow, "hudcraft-module-tracking-" .. moduleId)
-                    layout:AddContent(flow, section, { fillWidth = true })
+                    local section = CreateModuleSettingsSection(flow,
+                        "hudcraft-module-tracking-" .. moduleId)
                     layout:AreaHeader(section, navigationItem.label)
                     local description = layout:Note(section,
                         module.settingsDescription or "Choose which learned entries appear in each Group, then drag to set their display order. Untracked learned entries remain available in the Details pane when its module label is shown.", {
@@ -1726,8 +2163,11 @@ function addon:CreateSettingsWindow()
                     layout:AddContent(columns[2], orderControl, { role = "control", fillWidth = true })
                     self:RefreshAllGroups({ moduleId })
                     else
-                        local note = layout:Note(flow, "Module settings are unavailable.", { justifyH = "LEFT" })
-                        layout:AddContent(flow, note, { fillWidth = true, wrap = true })
+                        local section = CreateModuleSettingsSection(flow,
+                            "hudcraft-module-unavailable-" .. moduleId)
+                        local note = layout:Note(section,
+                            "Module settings are unavailable.", { justifyH = "LEFT" })
+                        layout:AddContent(section, note, { fillWidth = true, wrap = true })
                     end
 
                     BindHostedPage(ui, host)
@@ -1737,69 +2177,62 @@ function addon:CreateSettingsWindow()
                 moduleNavigation:SetSelected(1)
                 ShowModuleSettings(1)
                 content.moduleSettingsBuilt = true
+                ApplyModuleLayoutMode(self.settingsLayoutMode)
                 end)
             end
             pageFrames[pageId][subpageId] = content
-            subpageButtons[pageId][subpageId] = ui.NavigationControls:AddSubpageNavigationButton(
-                subpageNavigation, subpage.title, {
-                width = 1,
-                height = subpageHeight,
-                onClick = function() self:ShowSettingsPage(pageId, subpageId) end,
-            })
-        end
-        mainButtons[pageId] = ui.NavigationControls:AddMainNavigationButton(
-            mainNavigation, page.title, {
-                width = 1,
-                height = mainHeight,
-                onClick = function() self:ShowSettingsPage(pageId, defaultSubpageId) end,
-            })
-        -- The shared tab's one-unit edge textures need native rounding when
-        -- this consumer's three buttons divide into fractional widths.
-        local pixelUtil = _G.PixelUtil
-        if pixelUtil and type(pixelUtil.SetRoundLayoutToNearestPixelRecursively) == "function" then
-            pixelUtil.SetRoundLayoutToNearestPixelRecursively(mainButtons[pageId], true)
         end
     end
 
-    local navigationLayoutInProgress = false
-    local function LayoutNavigation()
-        if navigationLayoutInProgress then return end
-        navigationLayoutInProgress = true
-        local mainButtonList = {}
-        for index, page in ipairs(PAGES) do
-            mainButtonList[index] = mainButtons[page.id]
+    local sidebarY = 0
+    local sidebarHeaderTextX = 8
+    local sidebarPageTextInset = 3
+    local sidebarPageRightInset = 6
+    local sidebarPageIndent = ScreenPixelsToUIUnits(15, sidebarNavigation)
+    local sidebarPageButtonX = sidebarHeaderTextX + sidebarPageIndent - sidebarPageTextInset
+    for _, page in ipairs(PAGES) do
+        local header = sidebarNavigation:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        header:SetPoint("TOPLEFT", sidebarNavigation, "TOPLEFT", sidebarHeaderTextX, -sidebarY)
+        header:SetText(page.title)
+        local headerFontPath, _, headerFontFlags = header:GetFont()
+        if headerFontPath then
+            header:SetFont(headerFontPath, SETTINGS_SIDEBAR_HEADER_FONT_SIZE, headerFontFlags or "")
         end
-        local mainNavigationHeight = ui.NavigationControls:LayoutHorizontalButtons(
-            mainNavigation, mainButtonList, { kind="main", height=mainHeight, gap=navGap })
-        if math.abs((mainNavigation:GetHeight() or 0) - mainNavigationHeight) > 0.001 then
-            mainNavigation:SetHeight(mainNavigationHeight)
+        local function RefreshHeaderColor(target)
+            target:SetTextColor(unpack(ui.WindowStyles:GetWindowInteractionColor(sidebarNavigation)))
         end
-
-        local selectedPage = self.selectedSettingsPage or PAGES[1]
-        local subpages = selectedPage and selectedPage.subpages or {}
-        local subpageButtonList = {}
-        for index, subpage in ipairs(subpages) do
-            subpageButtonList[index] = subpageButtons[selectedPage.id][subpage.id]
+        RefreshHeaderColor(header)
+        ui.WindowStyles:RegisterVisual(header, RefreshHeaderColor)
+        sidebarY = sidebarY + 24
+        sidebarButtons[page.id] = {}
+        for _, subpage in ipairs(page.subpages) do
+            local pageId = page.id
+            local subpageId = subpage.id
+            local button = ui.NavigationControls:AddSubpageNavigationButton(
+                sidebarNavigation, subpage.title, {
+                    width = 1,
+                    height = subpageHeight,
+                    showIndicator = false,
+                    onClick = function() self:ShowSettingsPage(pageId, subpageId) end,
+                })
+            local pageFontPath, _, pageFontFlags = button.label:GetFont()
+            if pageFontPath then
+                button.label:SetFont(pageFontPath, SETTINGS_SIDEBAR_PAGE_FONT_SIZE, pageFontFlags or "")
+            end
+            button:ClearAllPoints()
+            button:SetSize(math.max(1, sidebarNavigation:GetWidth() - sidebarPageButtonX - sidebarPageRightInset),
+                subpageHeight)
+            button:SetPoint("TOPLEFT", sidebarNavigation, "TOPLEFT", sidebarPageButtonX, -sidebarY)
+            sidebarButtons[pageId][subpageId] = button
+            sidebarY = sidebarY + subpageHeight + 2
         end
-        local subpageNavigationHeight = ui.NavigationControls:LayoutHorizontalButtons(
-            subpageNavigation, subpageButtonList,
-            { kind="subpage", height=subpageHeight, gap=navGap })
-        if math.abs((subpageNavigation:GetHeight() or 0) - subpageNavigationHeight) > 0.001 then
-            subpageNavigation:SetHeight(subpageNavigationHeight)
-        end
-        navigationLayoutInProgress = false
+        sidebarY = sidebarY + navGap
     end
 
-    mainNavigation:HookScript("OnSizeChanged", LayoutNavigation)
-    subpageNavigation:HookScript("OnSizeChanged", LayoutNavigation)
     window:HookScript("OnSizeChanged", function()
         if self.groupManagementRefresh then self.groupManagementRefresh() end
     end)
-    self.LayoutSettingsNavigation = LayoutNavigation
-    LayoutNavigation()
-
-    self.settingsMainButtons = mainButtons
-    self.settingsSubpageButtons = subpageButtons
+    self.settingsSidebarButtons = sidebarButtons
     self.settingsPageFrames = pageFrames
     self:ShowSettingsPage("main", "welcome")
 end
@@ -1819,18 +2252,20 @@ function addon:ShowSettingsPage(pageId, subpageId)
 
     for _, page in ipairs(PAGES) do
         local selectedMain = page == selectedPage
-        self.settingsMainButtons[page.id]:SetSelected(selectedMain)
         for _, subpage in ipairs(page.subpages) do
             local selectedSub = selectedMain and subpage == selectedSubpage
             self.settingsPageFrames[page.id][subpage.id]:SetShown(selectedSub)
-            local button = self.settingsSubpageButtons[page.id][subpage.id]
-            button:SetSelected(selectedSub)
-            button:SetShown(selectedMain)
         end
     end
     HUDCraftCharDB.lastSettingsPage = selectedPage.id
     HUDCraftCharDB.lastSettingsSubpage = selectedSubpage.id
-    if self.LayoutSettingsNavigation then self.LayoutSettingsNavigation() end
+    for _, page in ipairs(PAGES) do
+        for _, subpage in ipairs(page.subpages) do
+            local button = self.settingsSidebarButtons[page.id]
+                and self.settingsSidebarButtons[page.id][subpage.id]
+            if button then button:SetSelected(page == selectedPage and subpage == selectedSubpage) end
+        end
+    end
     return true
 end
 
