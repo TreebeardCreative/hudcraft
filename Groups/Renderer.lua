@@ -13,6 +13,100 @@ local DEFAULTS = {
     fontObject = "GameFontNormal",
 }
 
+local STATUS_COLORS = {
+    good = { 0.48, 0.86, 0.54, 1 },
+    warning = { 1.00, 0.73, 0.34, 1 },
+    critical = { 1.00, 0.36, 0.31, 1 },
+    complete = { 0.48, 0.86, 0.54, 1 },
+    neutral = { 1.00, 1.00, 1.00, 1 },
+}
+
+local function Clamp(value, minimum, maximum)
+    return math.max(minimum, math.min(maximum, value))
+end
+
+local function GetIconTexCoords(icon)
+    if type(icon) == "table" and type(icon.texCoord) == "table" then
+        return unpack(icon.texCoord)
+    end
+    local zoom = type(icon) == "table" and tonumber(icon.zoom) or 0
+    zoom = Clamp(zoom or 0, 0, 1)
+    local inset = (1 - (1 / (1 + zoom))) / 2
+    return inset, 1 - inset, inset, 1 - inset
+end
+
+local function ProgressColor(progress)
+    progress = Clamp(tonumber(progress) or 0, 0, 1)
+    local red = { 0.96, 0.25, 0.22 }
+    local yellow = { 1.00, 0.84, 0.24 }
+    local green = { 0.34, 0.86, 0.38 }
+    local first, second, fraction
+    if progress <= 0.5 then
+        first, second, fraction = red, yellow, progress * 2
+    else
+        first, second, fraction = yellow, green, (progress - 0.5) * 2
+    end
+    return {
+        first[1] + (second[1] - first[1]) * fraction,
+        first[2] + (second[2] - first[2]) * fraction,
+        first[3] + (second[3] - first[3]) * fraction,
+        1,
+    }
+end
+
+local function ColorToHex(color)
+    return string.format("%02x%02x%02x", math.floor(color[1] * 255 + 0.5),
+        math.floor(color[2] * 255 + 0.5), math.floor(color[3] * 255 + 0.5))
+end
+
+local function ColorText(hex, text)
+    if #hex == 6 then hex = "ff" .. hex end
+    return "|c" .. hex .. tostring(text or "") .. "|r"
+end
+
+local REPUTATION_COLORS = {
+    [1] = STATUS_COLORS.critical,
+    [2] = { 1.00, 0.50, 0.31, 1 },
+    [3] = STATUS_COLORS.warning,
+    [4] = { 1.00, 0.83, 0.38, 1 },
+    [5] = { 0.83, 0.88, 0.43, 1 },
+    [6] = { 0.63, 0.87, 0.48, 1 },
+    [7] = STATUS_COLORS.good,
+    [8] = { 0.45, 0.82, 0.90, 1 },
+}
+
+local function GetDynamicTextColor(moduleId, status)
+    if type(moduleId) ~= "string" then moduleId = nil end
+    if moduleId and moduleId:match("^reputation%-faction%-") then moduleId = "reputation" end
+    if moduleId == "reputation" and type(status) == "number" then
+        return REPUTATION_COLORS[math.max(1, math.min(8, math.floor(status)))]
+    end
+    if type(status) == "number" then
+        return ProgressColor(status)
+    end
+    if type(status) == "string" and STATUS_COLORS[status] then
+        return STATUS_COLORS[status]
+    end
+    return STATUS_COLORS.neutral
+end
+
+local function GetDisplayText(display, moduleId)
+    local dynamic = HUDCraftDB and HUDCraftDB.general
+        and HUDCraftDB.general.moduleTextColorMode == "dynamic"
+    if display.labelText ~= nil then
+        local label = tostring(display.labelText or "")
+        local value = tostring(display.valueText or "")
+        if dynamic then
+            local color = GetDynamicTextColor(moduleId, display.status)
+            return ColorText("ffffffff", label) .. ColorText(ColorToHex(color), value)
+        end
+        return label .. value
+    end
+    local text = display.text == nil and "" or tostring(display.text)
+    if dynamic and display.isLabel then return ColorText("ffffffff", text) end
+    return text
+end
+
 local HIGHLIGHT_TEXTURES = {
     soft_white_band = {
         name = "Soft white band",
@@ -34,22 +128,36 @@ local HIGHLIGHT_TEXTURES = {
 
 local function ApplyModuleHighlight(frame, module, orientation)
     if not frame or not addon.UI or not addon.UI.HoverEffects then return end
-    local option = HIGHLIGHT_TEXTURES.soft_white_band
-    local effectOptions = {}
-    for key, value in pairs(option.effect) do effectOptions[key] = value end
-    -- Modules may request orientation-specific adjustments while reusing the
-    -- shared hover treatment and lifecycle.
-    local moduleEffect = module and module.hoverEffect and module.hoverEffect[orientation]
-    if type(moduleEffect) == "table" then
-        for key, value in pairs(moduleEffect) do effectOptions[key] = value end
+    local function Repaint()
+        local option = HIGHLIGHT_TEXTURES.soft_white_band
+        local effectOptions = {}
+        for key, value in pairs(option.effect) do effectOptions[key] = value end
+        -- Modules may request orientation-specific adjustments while reusing the
+        -- shared hover treatment and lifecycle.
+        local moduleEffect = module and module.hoverEffect and module.hoverEffect[orientation]
+        if type(moduleEffect) == "table" then
+            for key, value in pairs(moduleEffect) do effectOptions[key] = value end
+        end
+        local styles = addon.UI.WindowStyles
+        local style = styles:GetForFrame(frame)
+        local tint = style and style.moduleHoverHighlightColor
+            or styles:ResolveColor("white", frame)
+        if tint then
+            local opacity = math.max(0, math.min(1, tonumber(tint[4]) or 1))
+            effectOptions.tint = { tint[1], tint[2], tint[3] }
+            effectOptions.fillOpacity = (tonumber(effectOptions.fillOpacity) or 1) * opacity
+            effectOptions.lineOpacity = (tonumber(effectOptions.lineOpacity) or 1) * opacity
+        else
+            effectOptions.tint = nil
+        end
+        if not frame.moduleHoverEffect then
+            frame.moduleHoverEffect = addon.UI.HoverEffects:Attach(frame, effectOptions)
+        else
+            frame.moduleHoverEffect:SetOptions(effectOptions)
+        end
     end
-    local tint = addon.UI.WindowStyles:ResolveColor("white", frame)
-    effectOptions.tint = tint and { tint[1], tint[2], tint[3] } or nil
-    if not frame.moduleHoverEffect then
-        frame.moduleHoverEffect = addon.UI.HoverEffects:Attach(frame, effectOptions)
-    else
-        frame.moduleHoverEffect:SetOptions(effectOptions)
-    end
+    addon.UI.WindowStyles:RegisterVisual(frame, Repaint)
+    Repaint()
 end
 
 local function HasValidInteraction(module, showDetails)
@@ -80,12 +188,26 @@ local function CreateVisual(parent, options, isModule)
     if addon.UI and addon.UI.WindowStyles then
         local function ApplyTextColor(target)
             local styles = addon.UI.WindowStyles
+            local visual = target:GetParent()
+            if visual and visual.moduleId and HUDCraftDB and HUDCraftDB.general
+                and HUDCraftDB.general.moduleTextColorMode == "dynamic" then
+                if visual.moduleTextIsLabel then
+                    target:SetTextColor(1, 1, 1, 1)
+                    return
+                end
+                local dynamicColor = GetDynamicTextColor(visual.moduleId, visual.moduleTextStatus)
+                if dynamicColor then
+                    target:SetTextColor(unpack(dynamicColor))
+                    return
+                end
+            end
             local style = styles:GetForFrame(target)
             local color = style and style.groupContentTextColor
                 and styles:ResolveColor(style.groupContentTextColor, style)
                 or styles:GetTextColor("textInteractionAccentColor", target)
             target:SetTextColor(unpack(color))
         end
+        visual.ApplyModuleTextColor = function() ApplyTextColor(visual.text) end
         addon.UI.WindowStyles:RegisterVisual(visual.text, ApplyTextColor)
         ApplyTextColor(visual.text)
     end
@@ -96,21 +218,37 @@ local function SetVisualDisplay(visual, display, options)
     if type(display) == "string" then display = { text = display } end
     if type(display) ~= "table" then display = {} end
 
-    local text = display.text == nil and "" or tostring(display.text)
+    local text = GetDisplayText(display, visual.moduleId)
+    visual.moduleTextStatus = display.status
+    visual.moduleTextIsLabel = display.isLabel == true
+    if visual.ApplyModuleTextColor then visual.ApplyModuleTextColor() end
     local icon = display.icon
     local iconSize = math.max(1, tonumber(display.iconSize) or options.iconSize)
+    local iconSizePixels = type(icon) == "table" and tonumber(icon.sizePixels)
+    local iconTexture = icon
+    if type(icon) == "table" then iconTexture = icon.texture end
     local textWidth, textHeight = 0, 0
 
     visual.text:SetText(text)
     if text ~= "" then textWidth, textHeight = MeasureText(visual.text) end
 
-    if icon then
+    if iconTexture then
         if not visual.icon then
             visual.icon = visual:CreateTexture(nil, "ARTWORK")
         end
-        visual.icon:SetTexture(icon)
+        visual.icon:SetTexture(iconTexture)
+        visual.icon:SetTexCoord(GetIconTexCoords(icon))
         visual.icon:ClearAllPoints()
-        visual.icon:SetSize(iconSize, iconSize)
+        local pixelLayout = addon.UI and addon.UI.PixelLayout
+        if iconSizePixels and pixelLayout and pixelLayout.SetSizeFromPixels then
+            pixelLayout:SetSizeFromPixels(visual.icon, iconSizePixels, iconSizePixels)
+            iconSize = visual.icon:GetWidth() or iconSize
+        elseif iconSizePixels and pixelLayout and pixelLayout.ToUIUnits then
+            iconSize = pixelLayout:ToUIUnits(visual.icon, iconSizePixels)
+            visual.icon:SetSize(iconSize, iconSize)
+        else
+            visual.icon:SetSize(iconSize, iconSize)
+        end
         visual.icon:SetPoint("LEFT", visual, "LEFT", 0, 0)
         visual.text:ClearAllPoints()
         if text ~= "" then
@@ -125,8 +263,8 @@ local function SetVisualDisplay(visual, display, options)
     if visual.icon then
         if icon then visual.icon:Show() else visual.icon:Hide() end
     end
-    local width = textWidth + (icon and (iconSize + (text ~= "" and options.iconTextGap or 0)) or 0)
-    local height = math.max(textHeight, icon and iconSize or 0, 16)
+    local width = textWidth + (iconTexture and (iconSize + (text ~= "" and options.iconTextGap or 0)) or 0)
+    local height = math.max(textHeight, iconTexture and iconSize or 0, 16)
     visual:SetSize(math.max(1, width), height)
     visual:Show()
     return width, height
@@ -143,8 +281,30 @@ local function SameDisplay(left, right)
     if type(left) == "string" then left = { text = left } end
     if type(right) == "string" then right = { text = right } end
     if type(left) ~= "table" or type(right) ~= "table" then return false end
-    return left.text == right.text and left.icon == right.icon
+    local leftIcon = left.icon
+    local rightIcon = right.icon
+    if type(leftIcon) == "table" then leftIcon = leftIcon.texture end
+    if type(rightIcon) == "table" then rightIcon = rightIcon.texture end
+    local leftCoords = type(left.icon) == "table" and left.icon.texCoord
+    local rightCoords = type(right.icon) == "table" and right.icon.texCoord
+    local leftZoom = type(left.icon) == "table" and left.icon.zoom
+    local rightZoom = type(right.icon) == "table" and right.icon.zoom
+    local leftIconSizePixels = type(left.icon) == "table" and left.icon.sizePixels
+    local rightIconSizePixels = type(right.icon) == "table" and right.icon.sizePixels
+    local sameCoords = leftCoords == rightCoords
+    if type(leftCoords) == "table" and type(rightCoords) == "table" then
+        sameCoords = true
+        for index = 1, 4 do
+            if leftCoords[index] ~= rightCoords[index] then sameCoords = false break end
+        end
+    end
+    return left.text == right.text and leftIcon == rightIcon and sameCoords
+        and leftZoom == rightZoom
+        and leftIconSizePixels == rightIconSizePixels
         and left.iconSize == right.iconSize
+        and left.status == right.status
+        and left.labelText == right.labelText and left.valueText == right.valueText
+        and left.isLabel == right.isLabel
 end
 
 function Renderer:Create(parent, options)
@@ -219,6 +379,7 @@ function Renderer:SetItems(items, options)
             display = item.display,
             showDetails = item.showDetails == true,
         }
+        visual.moduleId = entry.moduleId
         if interactive then
             ApplyModuleHighlight(visual, module, self.options.orientation)
             visual:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -335,6 +496,21 @@ function Renderer:UpdateItems(updates)
     end
     if sizeChanged then self:Draw(false) end
     return sizeChanged
+end
+
+function Renderer:RefreshTextColors()
+    local sizeChanged = false
+    for _, node in ipairs(self.nodes) do
+        if node.entry then
+            local width, height = SetVisualDisplay(node.frame, node.entry.display, self.options)
+            if math.abs(width - (node.entry.width or -1)) > 0.5
+                or math.abs(height - (node.entry.height or -1)) > 0.5 then
+                node.entry.width, node.entry.height = width, height
+                sizeChanged = true
+            end
+        end
+    end
+    if sizeChanged then self:Draw(false) end
 end
 
 function Renderer:Draw(forceResize)

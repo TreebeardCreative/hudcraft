@@ -104,7 +104,11 @@ local function GetWeaponSkillGroupItems(orientation, showLabel)
     showLabel = showLabel ~= false
     local rows = GetLearnedWeaponSkills()
     local items = {}
-    if showLabel then items[#items + 1] = { key = "label", text = "Weapon Skills:", showDetails = true } end
+    if showLabel then
+        items[#items + 1] = {
+            key = "label", text = "Weapon Skills: ", isLabel = true, showDetails = true,
+        }
+    end
     if not rows then
         items[#items + 1] = { key = "status", text = "Unavailable" }
         return items
@@ -119,7 +123,9 @@ local function GetWeaponSkillGroupItems(orientation, showLabel)
     for _, row in ipairs(tracked) do
         items[#items + 1] = {
             key = row.id,
-            text = string.format("%s %d/%d", row.name, row.rank, row.maxRank),
+            labelText = row.name .. ": ",
+            valueText = string.format("%d/%d", row.rank, row.maxRank),
+            status = row.maxRank > 0 and row.rank / row.maxRank or "neutral",
         }
     end
     return items

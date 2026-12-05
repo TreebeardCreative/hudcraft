@@ -375,6 +375,22 @@ addon.Modules[#addon.Modules + 1] = {
         if maximum <= 0 then return "XP —" end
         return string.format("XP: %d%%", math.floor(current / maximum * 100 + 0.5))
     end,
+    getDisplay = function()
+        local current, maximum = tonumber(UnitXP("player")) or 0, tonumber(UnitXPMax("player")) or 0
+        if maximum <= 0 then
+            return { labelText = "XP: ", valueText = "—", status = "complete" }
+        end
+        return {
+            labelText = "XP: ",
+            valueText = string.format("%d%%", math.floor(current / maximum * 100 + 0.5)),
+            status = current / maximum,
+        }
+    end,
+    getTextStatus = function()
+        local maximum = tonumber(UnitXPMax("player")) or 0
+        if maximum <= 0 then return "complete" end
+        return (tonumber(UnitXP("player")) or 0) / maximum
+    end,
     interaction = {
         getDetails = GetDetails,
     },

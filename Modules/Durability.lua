@@ -89,19 +89,29 @@ local function GetSummary()
         for index = 2, #included do
             if included[index].percent < lowest.percent then lowest = included[index] end
         end
-        return string.format("%s %d%%", lowest.name, lowest.percent), rows
+        return string.format("%s %d%%", lowest.name, lowest.percent), rows, lowest.percent / 100
     end
 
     local totalPercent = 0
     for _, row in ipairs(included) do
         totalPercent = totalPercent + row.percent
     end
-    return string.format("%d%%", math.floor(totalPercent / #included + 0.5)), rows
+    local average = totalPercent / #included
+    return string.format("%d%%", math.floor(average + 0.5)), rows, average / 100
 end
 
 local function GetDurabilityText()
     local summary = GetSummary()
     return summary and ("Durability: " .. summary) or "Durability: —"
+end
+
+local function GetDurabilityDisplay()
+    local summary, _, status = GetSummary()
+    return {
+        labelText = "Durability: ",
+        valueText = summary or "—",
+        status = status or "neutral",
+    }
 end
 
 local function GetEstimatedRepairCost()
@@ -128,7 +138,7 @@ local function GetDurabilityDetails()
     else
         for _, row in ipairs(rows) do
             local suffix = config and config.excludedSlots[row.id] == true and " (excluded)" or ""
-            lines[#lines + 1] = string.format("%s %d%% (%d/%d)%s",
+            lines[#lines + 1] = string.format("%s: %d%% (%d/%d)%s",
                 row.name, row.percent, row.current, row.maximum, suffix)
         end
     end
@@ -186,8 +196,18 @@ addon.Modules = addon.Modules or {}
 addon.Modules[#addon.Modules + 1] = {
     id = "durability",
     label = "Durability",
+    groupDisplayModes = true,
+    groupIcon = {
+        texture = "Interface\\AddOns\\HUDCraft\\Textures\\durability_icon.png",
+        sizePixels = 16,
+    },
     updateEvents = { "UPDATE_INVENTORY_DURABILITY", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_ENTERING_WORLD" },
     getText = GetDurabilityText,
+    getDisplay = GetDurabilityDisplay,
+    getTextStatus = function()
+        local _, _, status = GetSummary()
+        return status or "neutral"
+    end,
     interaction = { getDetails = GetDurabilityDetails },
     hasSettingsPage = true,
     buildSettingsPage = BuildSettings,

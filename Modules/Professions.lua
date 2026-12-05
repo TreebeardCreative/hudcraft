@@ -91,7 +91,11 @@ local function GetProfessionGroupItems(orientation, showLabel)
     showLabel = showLabel ~= false
     local entries = GetProfessionEntries()
     local items = {}
-    if showLabel then items[#items + 1] = { key = "label", text = "Professions:", showDetails = true } end
+    if showLabel then
+        items[#items + 1] = {
+            key = "label", text = "Professions: ", isLabel = true, showDetails = true,
+        }
+    end
     if not entries then
         items[#items + 1] = { key = "status", text = "Unavailable" }
         return items
@@ -106,7 +110,9 @@ local function GetProfessionGroupItems(orientation, showLabel)
     for _, entry in ipairs(tracked) do
         items[#items + 1] = {
             key = entry.id,
-            text = string.format("%s %d/%d", entry.name, entry.rank, entry.maxRank),
+            labelText = entry.name .. ": ",
+            valueText = string.format("%d/%d", entry.rank, entry.maxRank),
+            status = entry.maxRank > 0 and entry.rank / entry.maxRank or "neutral",
         }
     end
     return items

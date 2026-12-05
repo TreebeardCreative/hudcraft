@@ -99,21 +99,77 @@ local function GetModuleDisplay(module, orientation)
     if type(getter) ~= "function" then return { text = "—" } end
     local ok, value = pcall(getter, orientation)
     if not ok then return { text = "—" } end
-    if type(value) == "table" then return value end
-    return { text = tostring(value or "") }
+    local display = type(value) == "table" and value or { text = tostring(value or "") }
+    if display.status == nil and type(module.getTextStatus) == "function" then
+        local statusOK, status = pcall(module.getTextStatus)
+        if statusOK then display.status = status end
+    end
+    return display
+end
+
+local VALID_GROUP_DISPLAY_MODES = { label = true, label_icon = true, icon = true }
+
+function addon:GetModuleGroupDisplayMode(moduleId)
+    local saved = HUDCraftCharDB and HUDCraftCharDB.moduleDisplayModes
+    local mode = type(saved) == "table" and saved[moduleId]
+    if VALID_GROUP_DISPLAY_MODES[mode] then return mode end
+    local labels = HUDCraftCharDB and HUDCraftCharDB.moduleLabels
+    -- New/unset display modes keep the familiar text-only presentation. Preserve
+    -- an existing explicit Gold label-off preference as the closest match.
+    return type(labels) == "table" and labels[moduleId] == false and "icon" or "label"
+end
+
+function addon:SetModuleGroupDisplayMode(moduleId, mode)
+    if not VALID_GROUP_DISPLAY_MODES[mode] or not HUDCraftCharDB then return false end
+    HUDCraftCharDB.moduleDisplayModes = type(HUDCraftCharDB.moduleDisplayModes) == "table"
+        and HUDCraftCharDB.moduleDisplayModes or {}
+    HUDCraftCharDB.moduleDisplayModes[moduleId] = mode
+    HUDCraftCharDB.moduleLabels = type(HUDCraftCharDB.moduleLabels) == "table"
+        and HUDCraftCharDB.moduleLabels or {}
+    HUDCraftCharDB.moduleLabels[moduleId] = mode ~= "icon"
+    self:RefreshAllGroups({ moduleId })
+    return true
+end
+
+local function ApplyModuleGroupDisplayMode(module, display, mode)
+    if not module or not module.groupDisplayModes or not mode then return display end
+    local result = {}
+    for key, value in pairs(display) do result[key] = value end
+    if mode == "label" then
+        result.icon = nil
+    else
+        result.icon = (type(module.getGroupIcon) == "function" and module.getGroupIcon())
+            or module.groupIcon or result.icon
+    end
+    if mode == "icon" and result.labelText ~= nil then result.labelText = "" end
+    return result
 end
 
 local function GetModuleGroupDisplays(module, orientation)
+    local displayMode = module and module.groupDisplayModes
+        and addon:GetModuleGroupDisplayMode(module.id) or nil
     local provider = module and module.getGroupItems
     if type(provider) ~= "function" then
-        return { { key = "main", display = GetModuleDisplay(module, orientation), showDetails = true } }
+        local display = ApplyModuleGroupDisplayMode(module, GetModuleDisplay(module, orientation), displayMode)
+        return { { key = "main", display = display, showDetails = true } }
     end
 
     local labelOptions = HUDCraftCharDB and HUDCraftCharDB.moduleLabels
-    local showLabel = type(labelOptions) ~= "table" or labelOptions[module.id] ~= false
-    local ok, values = pcall(provider, orientation, showLabel)
+    local showLabel
+    if displayMode then
+        showLabel = displayMode ~= "icon"
+    else
+        showLabel = type(labelOptions) ~= "table" or labelOptions[module.id] ~= false
+    end
+    local moduleStatus
+    if type(module.getTextStatus) == "function" then
+        local statusOK, status = pcall(module.getTextStatus)
+        if statusOK then moduleStatus = status end
+    end
+    local ok, values = pcall(provider, orientation, showLabel, displayMode)
     if not ok or type(values) ~= "table" then
-        return { { key = "main", display = GetModuleDisplay(module, orientation), showDetails = true } }
+        local display = ApplyModuleGroupDisplayMode(module, GetModuleDisplay(module, orientation), displayMode)
+        return { { key = "main", display = display, showDetails = true } }
     end
 
     local items = {}
@@ -122,6 +178,14 @@ local function GetModuleGroupDisplays(module, orientation)
             local key = value.key or value.id or index
             local display = value.display
             if display == nil then display = { text = value.text or "" } end
+            if type(display) ~= "table" then display = { text = tostring(display or "") } end
+            if display.labelText == nil then display.labelText = value.labelText end
+            if display.valueText == nil then display.valueText = value.valueText end
+            if display.isLabel == nil then display.isLabel = value.isLabel == true end
+            if display.status == nil then
+                display.status = value.status ~= nil and value.status or moduleStatus
+            end
+            display = ApplyModuleGroupDisplayMode(module, display, displayMode)
             items[#items + 1] = {
                 key = tostring(key),
                 display = display,
@@ -131,7 +195,8 @@ local function GetModuleGroupDisplays(module, orientation)
         end
     end
     if #items == 0 then
-        return { { key = "main", display = GetModuleDisplay(module, orientation), showDetails = true } }
+        local display = ApplyModuleGroupDisplayMode(module, GetModuleDisplay(module, orientation), displayMode)
+        return { { key = "main", display = display, showDetails = true } }
     end
     return items
 end
@@ -151,8 +216,10 @@ function addon:ApplyGroupAppearance(groupId)
     local window = self.groupFrames and self.groupFrames[groupId]
     if not config or not window then return end
     local owner = self.groupStyleOwners[groupId]
-    local preset = config.useGlobalStyle == false and config.customStyle or HUDCraftDB.styles.groups
-    if not self.UI.WindowStyles.Presets[preset] then preset = HUDCraftDB.styles.groups end
+    local preset = self:GetGroupStyleName(config)
+    if preset ~= "Custom Style" and not self.UI.WindowStyles.Presets[preset] then
+        preset = HUDCraftDB.styles.groups
+    end
     preset = self:GetGroupStylePreset(preset or HUDCraftDB.styles.groups)
     local borderTreatment, canvasTreatment = self:GetGroupFrameTreatments()
     self.UI.WindowStyles:SetConsumerLegacyBordersEnabled(owner, false)
@@ -267,8 +334,10 @@ function addon:CreateGroupFrame(groupId, initialPosition)
     self.groupStyleOwners[groupId] = owner
     self.UI:RegisterConsumer(owner, { windowState = function() return HUDCraftCharDB end })
     self.UI.WindowStyles:SetConsumerLegacyBordersEnabled(owner, false)
-    local baseStyle = config.useGlobalStyle == false and config.customStyle or HUDCraftDB.styles.groups
-    if not self.UI.WindowStyles.Presets[baseStyle] then baseStyle = HUDCraftDB.styles.groups end
+    local baseStyle = self:GetGroupStyleName(config)
+    if baseStyle ~= "Custom Style" and not self.UI.WindowStyles.Presets[baseStyle] then
+        baseStyle = HUDCraftDB.styles.groups
+    end
     self.UI.WindowStyles:SetConsumerPreset(owner,
         self:GetGroupStylePreset(baseStyle or HUDCraftDB.styles.groups))
     local borderTreatment, canvasTreatment = self:GetGroupFrameTreatments()
@@ -397,30 +466,25 @@ function addon:CreateGroupFrame(groupId, initialPosition)
             onVisibleTextCreated=function(text)
                 local function ApplyNotepadTextColor(target)
                     local colorFactory = self.UI.ColorFactory
-                    local overrides = HUDCraftDB.styles and HUDCraftDB.styles.groupOverrides
-                    local colors = overrides and overrides.colors
-                    local opacity = overrides and overrides.opacity
-                    local customColor = type(colors) == "table" and colors.notepadText
-                    local alpha = math.max(0, math.min(100,
-                        tonumber(type(opacity) == "table" and opacity.notepadText) or 100)) / 100
                     local red, green, blue
                     local styleAlpha = 1
-                    if type(customColor) == "string" and customColor:match("^#%x%x%x%x%x%x$") then
-                        red, green, blue = colorFactory.ToRGBA(customColor)
-                    else
-                        local group = HUDCraftDB.groups.byId[groupId]
-                        local presetName = group and group.useGlobalStyle == false
-                            and group.customStyle or HUDCraftDB.styles.groups
-                        local preset = styles.Presets[presetName] or styles.Presets[styles.DefaultPreset]
-                        if preset then
-                            local color = styles:ResolveColor(preset.textMainColor, preset)
-                            if color then
-                                red, green, blue = color[1], color[2], color[3]
-                                styleAlpha = color[4] or 1
-                            end
+                    local group = HUDCraftDB.groups.byId[groupId]
+                    local presetName = group and self:GetGroupStyleName(group)
+                    local preset = presetName and self.UI.WindowStyles.Presets[
+                        self:GetGroupStylePreset(presetName)]
+                        or styles.Presets[styles.DefaultPreset]
+                    if presetName == "Custom Style" and preset and preset.notepadTextColor then
+                        local color = preset.notepadTextColor
+                        red, green, blue = color[1], color[2], color[3]
+                        styleAlpha = color[4] or 1
+                    elseif preset then
+                        local color = styles:ResolveColor(preset.textMainColor, preset)
+                        if color then
+                            red, green, blue = color[1], color[2], color[3]
+                            styleAlpha = color[4] or 1
                         end
                     end
-                    if red then target:SetTextColor(red, green, blue, styleAlpha * alpha) end
+                    if red then target:SetTextColor(red, green, blue, styleAlpha) end
                 end
                 styles:RegisterVisual(text, ApplyNotepadTextColor)
                 ApplyNotepadTextColor(text)
@@ -680,6 +744,9 @@ function addon:RefreshGroup(groupId, moduleIds)
         moduleById[module.id] = module
         signatureParts[#signatureParts + 1] = module.id
         signatureParts[#signatureParts + 1] = config.selectedModules[module.id] == true and "1" or "0"
+        if module.groupDisplayModes then
+            signatureParts[#signatureParts + 1] = self:GetModuleGroupDisplayMode(module.id)
+        end
         signatureParts[#signatureParts + 1] = HasValidInteraction(module, detailsEnabled) and "i" or "n"
     end
     signatureParts[#signatureParts + 1] = table.concat(config.moduleOrder, "\001")
@@ -749,6 +816,17 @@ end
 
 function addon:RefreshAllGroups(moduleIds)
     for groupId in pairs(self.groupFrames or {}) do self:RefreshGroup(groupId, moduleIds) end
+end
+
+function addon:SetModuleTextColorMode(mode)
+    if mode ~= "groupstyle" and mode ~= "dynamic" then return false end
+    if not HUDCraftDB or not HUDCraftDB.general then return false end
+    HUDCraftDB.general.moduleTextColorMode = mode
+    self:RefreshAllGroups()
+    for _, renderer in pairs(self.groupRenderers or {}) do
+        if renderer.RefreshTextColors then renderer:RefreshTextColors() end
+    end
+    return true
 end
 
 function addon:RecoverGroup(argument)

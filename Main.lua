@@ -1,5 +1,11 @@
 local addonName, addon = ...
 
+addon.GroupTextSizes = { 10, 12, 14, 16, 18, 20, 22 }
+local validGroupTextSizes = {}
+for _, size in ipairs(addon.GroupTextSizes) do
+    validGroupTextSizes[size] = true
+end
+
 addon.commandHelpLines = {
     "/hudcraft - Toggle the Settings window.",
     "/hudcraft minimap - Show or hide the minimap button.",
@@ -21,6 +27,10 @@ function addon:Initialize()
         HUDCraftDB.minimap.angle = minimapAngle % 360
     end
     HUDCraftDB.general = type(HUDCraftDB.general) == "table" and HUDCraftDB.general or {}
+    if HUDCraftDB.general.moduleTextColorMode ~= "groupstyle"
+        and HUDCraftDB.general.moduleTextColorMode ~= "dynamic" then
+        HUDCraftDB.general.moduleTextColorMode = addon.Defaults.Account.general.moduleTextColorMode
+    end
     if HUDCraftDB.general.clockSource ~= "realm" and HUDCraftDB.general.clockSource ~= "local" then
         HUDCraftDB.general.clockSource = addon.Defaults.Account.general.clockSource
     end
@@ -34,10 +44,8 @@ function addon:Initialize()
         HUDCraftDB.general.groupDirection = addon.Defaults.Account.general.groupDirection
     end
     local fontSize = tonumber(HUDCraftDB.general.fontSize)
-    if not fontSize or fontSize < 8 or fontSize > 32 then
-        HUDCraftDB.general.fontSize = addon.Defaults.Account.general.fontSize
-    else
-        HUDCraftDB.general.fontSize = fontSize
+    if not fontSize or not validGroupTextSizes[fontSize] then
+        HUDCraftDB.general.fontSize = 14
     end
     if HUDCraftDB.general.groupHeaderPosition == nil then
         HUDCraftDB.general.groupHeaderPosition = addon.Defaults.Account.general.groupHeaderPosition
@@ -211,6 +219,8 @@ function addon:Initialize()
         and HUDCraftCharDB.notepadTexts or {}
     HUDCraftCharDB.moduleLabels = type(HUDCraftCharDB.moduleLabels) == "table"
         and HUDCraftCharDB.moduleLabels or {}
+    HUDCraftCharDB.moduleDisplayModes = type(HUDCraftCharDB.moduleDisplayModes) == "table"
+        and HUDCraftCharDB.moduleDisplayModes or {}
     for _, moduleId in ipairs({ "weaponSkills", "professions" }) do
         if HUDCraftCharDB.moduleLabels[moduleId] == nil then
             for _, groupId in ipairs(HUDCraftDB.groups.order or {}) do
@@ -338,8 +348,7 @@ function addon:Initialize()
     end
 
     HUDCraftDB.styles = type(HUDCraftDB.styles) == "table" and HUDCraftDB.styles or {}
-    if type(HUDCraftDB.styles.groups) ~= "string"
-        or not self.UI.WindowStyles.Presets[HUDCraftDB.styles.groups] then
+    if not self:IsGroupStyleChoice(HUDCraftDB.styles.groups) then
         HUDCraftDB.styles.groups = addon.Defaults.Account.styles.groups
     end
     if type(HUDCraftDB.styles.settings) ~= "string"
@@ -358,43 +367,30 @@ function addon:Initialize()
     if frameShape ~= "square" and frameShape ~= "rounded" and frameShape ~= "chamfered" then
         HUDCraftDB.styles.frames.shape = "square"
     end
-    HUDCraftDB.styles.groupOverrides = type(HUDCraftDB.styles.groupOverrides) == "table"
-        and HUDCraftDB.styles.groupOverrides or {}
-    local groupOverrides = HUDCraftDB.styles.groupOverrides
-    groupOverrides.colors = type(groupOverrides.colors) == "table" and groupOverrides.colors or {}
-    groupOverrides.opacity = type(groupOverrides.opacity) == "table" and groupOverrides.opacity or {}
-    for _, key in ipairs({ "text", "notepadText", "border", "interaction", "hover", "background" }) do
-        local color = groupOverrides.colors[key]
-        if type(color) ~= "string" or not color:match("^#%x%x%x%x%x%x$") then
-            groupOverrides.colors[key] = nil
-        else
-            groupOverrides.colors[key] = color:upper()
-        end
-        local opacity = tonumber(groupOverrides.opacity[key])
-        if not opacity or opacity ~= opacity then
-            groupOverrides.opacity[key] = nil
-        else
-            groupOverrides.opacity[key] = math.floor(math.max(0, math.min(100, opacity)) + 0.5)
-        end
-    end
-    -- Preserve the previous interaction override's hover appearance when the
-    -- new independent Hover field is introduced. The saved Interaction value
-    -- remains intact and now controls only the interaction/drag state.
-    if previousAccountVersion < 6 then
-        if groupOverrides.colors.hover == nil then
-            local oldInteractionColor = groupOverrides.colors.interaction
-            if type(oldInteractionColor) == "string"
-                and oldInteractionColor:match("^#%x%x%x%x%x%x$") then
-                groupOverrides.colors.hover = oldInteractionColor
+    local legacyOverrides = type(HUDCraftDB.styles.groupOverrides) == "table"
+        and HUDCraftDB.styles.groupOverrides or nil
+    if legacyOverrides then
+        legacyOverrides.colors = type(legacyOverrides.colors) == "table"
+            and legacyOverrides.colors or {}
+        legacyOverrides.opacity = type(legacyOverrides.opacity) == "table"
+            and legacyOverrides.opacity or {}
+        -- Preserve the v6 migration for installations upgrading directly from
+        -- an older SavedVariables version before copying the legacy palette.
+        if previousAccountVersion < 6 then
+            if legacyOverrides.colors.hover == nil then
+                local oldInteractionColor = legacyOverrides.colors.interaction
+                if type(oldInteractionColor) == "string"
+                    and oldInteractionColor:match("^#%x%x%x%x%x%x$") then
+                    legacyOverrides.colors.hover = oldInteractionColor
+                end
             end
-        end
-        if groupOverrides.opacity.hover == nil then
-            local oldInteractionOpacity = groupOverrides.opacity.interaction
-            if oldInteractionOpacity ~= nil then
-                groupOverrides.opacity.hover = oldInteractionOpacity
+            if legacyOverrides.opacity.hover == nil
+                and legacyOverrides.opacity.interaction ~= nil then
+                legacyOverrides.opacity.hover = legacyOverrides.opacity.interaction
             end
         end
     end
+    self:InitializeCustomStyle()
     for groupId, group in pairs(savedGroups) do
         if type(group) == "table" then
             group.selectedModules = type(group.selectedModules) == "table" and group.selectedModules or {}
@@ -441,7 +437,8 @@ function addon:Initialize()
             return HUDCraftCharDB
         end,
     })
-    self.UI.WindowStyles:SetConsumerPreset(self.groupStyleOwner, HUDCraftDB.styles.groups)
+    self.UI.WindowStyles:SetConsumerPreset(self.groupStyleOwner,
+        self:GetGroupStylePreset(HUDCraftDB.styles.groups))
 
     self:CreateMainGroup()
     self:CreateSettingsWindow()
