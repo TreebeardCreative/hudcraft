@@ -1,9 +1,9 @@
 local addonName, addon = ...
 
 addon.name = addonName
-addon.version = "2.2.13"
+addon.version = "2.3.0"
 addon.requiredTreebeardUIAPI = 1
-addon.requiredTreebeardUIVersion = "1.3.1"
+addon.requiredTreebeardUIVersion = "1.3.2"
 
 local function VersionAtLeast(version, required)
     local function ParseVersion(value)
@@ -64,7 +64,7 @@ if not addon.libraryCompatible then
     addon.UI = nil
     local message
     if type(library) == "table" and library.API_VERSION == addon.requiredTreebeardUIAPI then
-        message = "hudcraft requires TreebeardUI 1.3.1 or newer with custom multiline editor and legacy-border controls. Update TreebeardUI. Addon UI disabled."
+        message = "hudcraft requires TreebeardUI 1.3.2 or newer with custom multiline editor and legacy-border controls. Update TreebeardUI. Addon UI disabled."
     else
         message = string.format(
             "hudcraft requires TreebeardUI API %s; installed API %s. Addon UI disabled.",

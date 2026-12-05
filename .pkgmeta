@@ -3,7 +3,7 @@ externals:
   TreebeardUI:
     url: https://github.com/TreebeardCreative/TreebeardUI.git
     type: git
-    commit: 5fec007fa829c6a790c19eaf196afc32132a8c18
+    commit: 13eabe7e08f758ad41deea541c12067a282636d7
 move-folders:
   HUDCraft/TreebeardUI: TreebeardUI
 ignore:
