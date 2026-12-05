@@ -50,6 +50,7 @@ addon.Modules[#addon.Modules + 1] = {
     id = "clock",
     label = "Clock",
     refreshInterval = 5,
+    getTextStatus = function() return "neutral" end,
     getText = function()
         local general = type(HUDCraftDB) == "table" and type(HUDCraftDB.general) == "table"
             and HUDCraftDB.general

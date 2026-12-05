@@ -1,7 +1,7 @@
 local addonName, addon = ...
 
 addon.name = addonName
-addon.version = "2.2.10"
+addon.version = "2.2.13"
 addon.requiredTreebeardUIAPI = 1
 addon.requiredTreebeardUIVersion = "1.3.1"
 

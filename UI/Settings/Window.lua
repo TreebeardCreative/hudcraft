@@ -19,7 +19,10 @@ local PAGES = {
             { id = "global-styles", title = "Global Styles" },
         },
     },
-    { id = "style", title = "Style", subpages = { { id = "overrides", title = "Style Overrides" } } },
+    { id = "style", title = "Style", subpages = {
+        { id = "overrides", title = "Custom Style" },
+        { id = "group-display", title = "Group Display" },
+    } },
     { id = "groups", title = "Groups", subpages = {
         { id = "group-creation", title = "Group Creation" },
         { id = "group-management", title = "Group Management" },
@@ -384,10 +387,10 @@ function addon:CreateSettingsWindow()
 
                 local whatsNew = NewRoundedSection("whats-new", "What's New", nil, true)
                 AddText(whatsNew,
-                    "- Custom color picker accessed by clicking the color swatch on color inputs.\n" ..
-                    "- Group overrides expanded to include custom hover and interaction colors.\n" ..
-                    "- Settings respond more naturally to user changes.\n" ..
-                    "- Text size changes to account for lower resolutions (Future update for more customization on this).",
+                    "- Add icons beside module labels in Groups. Configure them under Style: Group Display.\n" ..
+                    "- Create a Custom Style and enable it globally or per Group.\n" ..
+                    "- Choose Group border thickness and corner styles under Global Styles: Frames.\n" ..
+                    "- Dynamic colors reflect HUD information and status.",
                     false, "LEFT")
 
                 local versionSection = NewRoundedSection("version-installation",
@@ -448,6 +451,16 @@ function addon:CreateSettingsWindow()
                 for _, name in ipairs(styleNames) do
                     styleOptions[#styleOptions + 1] = { name = name, value = name }
                 end
+                local groupStyleOptions = {}
+                for _, name in ipairs({ "Brushfire", "Embersteel", "Warm Warcraft" }) do
+                    if styles.Presets[name] then
+                        groupStyleOptions[#groupStyleOptions + 1] = { name = name, value = name }
+                    end
+                end
+                groupStyleOptions[#groupStyleOptions + 1] = {
+                    name = "Custom Style",
+                    value = "Custom Style",
+                }
 
                 local styleSection = NewSection("styles", "Styles")
                 AddControl(styleSection, controls.AddDropdownContent(styleSection,
@@ -465,30 +478,17 @@ function addon:CreateSettingsWindow()
                 local framesSection = NewSection("frames", "Frames")
                 local framesRow = layout:Row(framesSection, "hudcraft-global-frames-row", { flow = true })
                 layout:AddContent(framesSection, framesRow, { fillWidth = true })
-                local frameColumns = layout:Columns(framesRow, 3, {
-                    "hudcraft-global-frames-group-style",
+                local frameColumns = layout:Columns(framesRow, 2, {
                     "hudcraft-global-frames-size",
                     "hudcraft-global-frames-shape",
                 })
-                AddControl(frameColumns[1], controls.AddDropdownContent(frameColumns[1],
-                    "Group style", styleOptions,
-                    function()
-                        local current = HUDCraftDB.styles.groups
-                        return styles.Presets[current] and current or styles.DefaultPreset
-                    end,
-                    function(value)
-                        if not styles.Presets[value] then return end
-                        HUDCraftDB.styles.groups = value
-                        self:ApplyAllGroupAppearances()
-                        ui:RefreshAll()
-                    end), "dropdown")
 
                 local frameSizeOptions = {
                     { name = "1 pixel", value = 1 },
                     { name = "2 pixels", value = 2 },
                     { name = "6 pixels", value = 6 },
                 }
-                AddControl(frameColumns[2], controls.AddDropdownContent(frameColumns[2],
+                AddControl(frameColumns[1], controls.AddDropdownContent(frameColumns[1],
                     "Frame size", frameSizeOptions,
                     function() return HUDCraftDB.styles.frames.size end,
                     function(value)
@@ -503,13 +503,47 @@ function addon:CreateSettingsWindow()
                     { name = "Rounded", value = "rounded" },
                     { name = "Chamfered", value = "chamfered" },
                 }
-                AddControl(frameColumns[3], controls.AddDropdownContent(frameColumns[3],
+                AddControl(frameColumns[2], controls.AddDropdownContent(frameColumns[2],
                     "Corner style", frameShapeOptions,
                     function() return HUDCraftDB.styles.frames.shape end,
                     function(value)
                         if value ~= "square" and value ~= "rounded" and value ~= "chamfered" then return end
                         HUDCraftDB.styles.frames.shape = value
                         self:ApplyAllGroupAppearances()
+                    end), "dropdown")
+
+                local frameColorsRow = layout:Row(framesSection, "hudcraft-global-frames-colors-row", { flow = true })
+                layout:AddContent(framesSection, frameColorsRow, { fillWidth = true })
+                local frameColorColumns = layout:Columns(frameColorsRow, 2, {
+                    "hudcraft-global-frames-group-style",
+                    "hudcraft-global-frames-text-color",
+                })
+                AddControl(frameColorColumns[1], controls.AddDropdownContent(frameColorColumns[1],
+                    "Group style", groupStyleOptions,
+                    function()
+                        local current = HUDCraftDB.styles.groups
+                        return self:IsGroupStyleChoice(current) and current or styles.DefaultPreset
+                    end,
+                    function(value)
+                        if not self:IsGroupStyleChoice(value) then return end
+                        HUDCraftDB.styles.groups = value
+                        self:ApplyAllGroupAppearances()
+                        ui:RefreshAll()
+                    end), "dropdown")
+
+                local moduleTextColorOptions = {
+                    { name = "Group Style Colors", value = "groupstyle" },
+                    { name = "Dynamic Colors", value = "dynamic" },
+                }
+                AddControl(frameColorColumns[2], controls.AddDropdownContent(frameColorColumns[2],
+                    "Text color", moduleTextColorOptions,
+                    function()
+                        local mode = HUDCraftDB.general.moduleTextColorMode
+                        return mode == "dynamic" and "dynamic" or "groupstyle"
+                    end,
+                    function(value)
+                        if value ~= "groupstyle" and value ~= "dynamic" then return end
+                        self:SetModuleTextColorMode(value)
                     end), "dropdown")
 
                 local controlsSection = NewSection("groups", "Groups")
@@ -532,7 +566,7 @@ function addon:CreateSettingsWindow()
                     end), "dropdown")
 
                 local fontSizes = {}
-                for _, size in ipairs({ 10, 11, 12, 13, 14, 16, 18, 20, 22, 24 }) do
+                for _, size in ipairs(self.GroupTextSizes) do
                     fontSizes[#fontSizes + 1] = { name = tostring(size), value = size }
                 end
                 AddControl(controlsColumns[2], controls.AddDropdownContent(controlsColumns[2],
@@ -585,7 +619,7 @@ function addon:CreateSettingsWindow()
                 local controls = ui.SettingsControls
                 local styles = ui.WindowStyles
                 local colorFactory = ui.ColorFactory
-                local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-style-overrides")
+                local host, flow = CreateHostedPage(ui, content, layout, "hudcraft-custom-style")
                 local scroll, pageContent, scrollbar = host.scroll, host.content, host.scrollbar
                 flow.layoutHorizontalAlign = "LEFT"
 
@@ -593,100 +627,106 @@ function addon:CreateSettingsWindow()
                     return layout:AreaHeader(parent, text)
                 end
                 local section = CreateRoundedSettingsSection(ui, layout, flow,
-                    "hudcraft-group-style-overrides")
-                AddHeader(section, "Group Style Overrides")
+                    "hudcraft-custom-style")
+                AddHeader(section, "Custom Style")
 
-                local overrides = HUDCraftDB.styles.groupOverrides
-                local function GetCurrentGroupBaseColor(key)
-                    local base = styles.Presets[HUDCraftDB.styles.groups]
-                        or styles.Presets[styles.DefaultPreset]
-                    if not base then return colorFactory.ToHex(colorFactory.white) end
-                    local value
-                    if key == "text" then
-                        value = styles:ResolveColor(base.textInteractionAccentColor, base)
-                    elseif key == "notepadText" then
-                        value = styles:ResolveColor(base.textMainColor, base)
-                    elseif key == "border" then
-                        value = styles:GetWindowBorderColor(base)
-                    elseif key == "interaction" then
-                        value = styles:GetWindowInteractionColor(base)
-                    elseif key == "hover" then
-                        value = styles:GetWindowHighlightColor(base)
-                    else
-                        value = styles:GetMainCanvasColor(base)
-                    end
-                    return colorFactory.ToHex(value) or colorFactory.ToHex(colorFactory.white)
+                local function GetCustomColor(key)
+                    return self:GetCustomStyleColor(key)
+                        or colorFactory.ToHex(colorFactory.white)
                 end
-                local function GetOverrideColor(key)
-                    local saved = overrides.colors[key]
-                    if type(saved) == "string" and saved:match("^#%x%x%x%x%x%x$") then
-                        return saved
-                    end
-                    return GetCurrentGroupBaseColor(key)
+                local function SetCustomColor(key, value)
+                    return self:SetCustomStyleColor(key, value)
                 end
-                local function SetOverrideColor(key, value)
-                    if type(value) ~= "string" or not value:match("^#%x%x%x%x%x%x$") then
-                        return false
-                    end
-                    overrides.colors[key] = value:upper()
-                    return true
+                local function GetCustomOpacity(key)
+                    return self:GetCustomStyleOpacity(key)
                 end
-                local function GetOverrideOpacity(key)
-                    return math.max(0, math.min(100, tonumber(overrides.opacity[key]) or 100))
-                end
-                local function SetOverrideOpacity(key, value)
-                    value = tonumber(value)
-                    if not value or value < 0 or value > 100 then return false end
-                    overrides.opacity[key] = math.floor(value + 0.5)
-                    self:ApplyAllGroupAppearances()
-                    return true
+                local function SetCustomOpacity(key, value)
+                    return self:SetCustomStyleOpacity(key, value)
                 end
 
-                local overrideRows = {
+                local customStyleRows = {
                     { key = "text", colorLabel = "Group text color" },
                     { key = "notepadText", colorLabel = "Notepad text color" },
                     { key = "border", colorLabel = "Border color" },
                     { key = "interaction", colorLabel = "Interaction color" },
                     { key = "hover", colorLabel = "Hover color" },
                     { key = "background", colorLabel = "Background color" },
+                    { key = "moduleHoverHighlight", colorLabel = "Module hover highlight color" },
                 }
-                for _, rowDefinition in ipairs(overrideRows) do
+                for _, rowDefinition in ipairs(customStyleRows) do
                     local row = layout:Row(section,
-                        "hudcraft-group-style-override-" .. rowDefinition.key, {
+                        "hudcraft-custom-style-color-" .. rowDefinition.key, {
                             flow = true,
                             padding = 2,
                         })
                     local colorInput = controls.AddHexColorContent(row, rowDefinition.colorLabel,
-                        function() return GetOverrideColor(rowDefinition.key) end,
-                        function(value) return SetOverrideColor(rowDefinition.key, value) end,
+                        function() return GetCustomColor(rowDefinition.key) end,
+                        function(value) return SetCustomColor(rowDefinition.key, value) end,
                         function() self:ApplyAllGroupAppearances() end,
                         {
-                            get = function() return GetOverrideOpacity(rowDefinition.key) end,
-                            set = function(value) return SetOverrideOpacity(rowDefinition.key, value) end,
+                            get = function() return GetCustomOpacity(rowDefinition.key) end,
+                            set = function(value)
+                                local changed = SetCustomOpacity(rowDefinition.key, value)
+                                if changed then self:ApplyAllGroupAppearances() end
+                                return changed
+                            end,
                         })
                     colorInput.editBox:SetMaxLetters(7)
                     layout:AddContent(row, colorInput, { role = "color", fillWidth = true })
                 end
 
-                local resetRow = layout:Row(section, "hudcraft-clear-group-overrides-row", {
+                local resetRow = layout:Row(section, "hudcraft-clear-custom-style-values-row", {
                     flow = true,
                     padding = 2,
                 })
                 local resetColumns = layout:Columns(resetRow, 1, {
-                    "hudcraft-clear-group-overrides-button",
+                    "hudcraft-clear-custom-style-values-button",
                 }, {
                     horizontalAlignments = { "CENTER" },
                     verticalAlignments = { "CENTER" },
                 })
                 local clearOverridesButton = controls.AddActionButtonContent(
-                    resetColumns[1], "Clear Group Overrides", function()
-                        for key in pairs(overrides.colors) do overrides.colors[key] = nil end
-                        for key in pairs(overrides.opacity) do overrides.opacity[key] = nil end
+                    resetColumns[1], "Clear Custom Values", function()
+                        self:ResetCustomStyle()
                         self:ApplyAllGroupAppearances()
                         ui:RefreshAll()
                     end, { widthMode = "auto" })
                 UseSquareActionButtonSurface(clearOverridesButton)
                 layout:AddContent(resetColumns[1], clearOverridesButton, { role = "button" })
+
+                BindHostedPage(ui, host)
+            elseif pageId == "style" and subpageId == "group-display" then
+                local layout = ui.SettingsLayout
+                local controls = ui.SettingsControls
+                local host, flow = CreateHostedPage(ui, content, layout,
+                    "hudcraft-group-display")
+                flow.layoutHorizontalAlign = "LEFT"
+
+                local section = CreateRoundedSettingsSection(ui, layout, flow,
+                    "hudcraft-group-display")
+                layout:AreaHeader(section, "Group Display")
+                local note = layout:Note(section,
+                    "Choose whether each Group module shows its text label, adds its icon, or uses the icon in place of the label. The value remains visible in Icon mode. This choice applies to this character's Groups.",
+                    { justifyH = "LEFT" })
+                layout:AddContent(section, note, { fillWidth = true, wrap = true })
+
+                local displayOptions = {
+                    { name = "Label", value = "label" },
+                    { name = "Label + Icon", value = "label_icon" },
+                    { name = "Icon", value = "icon" },
+                }
+                for _, moduleChoice in ipairs({
+                    { id = "gold", label = "Gold" },
+                    { id = "bags", label = "Bags" },
+                    { id = "durability", label = "Durability" },
+                }) do
+                    local moduleId = moduleChoice.id
+                    local control = controls.AddDropdownContent(section,
+                        moduleChoice.label, displayOptions,
+                        function() return self:GetModuleGroupDisplayMode(moduleId) end,
+                        function(value) self:SetModuleGroupDisplayMode(moduleId, value) end)
+                    layout:AddContent(section, control, { role = "control", fillWidth = true })
+                end
 
                 BindHostedPage(ui, host)
             elseif pageId == "groups" and subpageId == "group-creation" then
@@ -1106,16 +1146,13 @@ function addon:CreateSettingsWindow()
                 end)
 
                 local styleOptions = {}
-                local styleNames = {}
-                for name in pairs(ui.WindowStyles.Presets or {}) do
-                    if not self:IsGroupStyleOverridePreset(name) then
-                        styleNames[#styleNames + 1] = name
+                styleOptions[#styleOptions + 1] = { name = "Default Style", value = "default" }
+                for _, name in ipairs({ "Brushfire", "Embersteel", "Warm Warcraft" }) do
+                    if ui.WindowStyles.Presets[name] then
+                        styleOptions[#styleOptions + 1] = { name = name, value = name }
                     end
                 end
-                table.sort(styleNames)
-                for _, name in ipairs(styleNames) do
-                    styleOptions[#styleOptions + 1] = { name = name, value = name }
-                end
+                styleOptions[#styleOptions + 1] = { name = "Custom Style", value = "Custom Style" }
 
                 local function SelectGroup(groupId)
                     selectedGroupId = groupId
@@ -1379,43 +1416,19 @@ function addon:CreateSettingsWindow()
                     local styleControlSection = CreateRoundedSettingsSection(ui, layout, groupPage,
                         "hudcraft-group-settings-style-controls-" .. tostring(groupId))
                     layout:AreaHeader(styleControlSection, "Style")
-                    local styleChoices = {
-                        { name = "Global style", value = "global" },
-                        { name = "Custom style", value = "custom" },
-                    }
-                    local stylePicker
-                    local styleMode = controls.AddRadioSelectorContent(styleControlSection,
-                        "", styleChoices,
+                    local stylePicker = controls.AddDropdownContent(styleControlSection, "Style", styleOptions,
                         function()
                             local current = HUDCraftDB.groups.byId[groupId]
-                            return current and current.useGlobalStyle ~= false and "global" or "custom"
+                            local value = current and self:GetGroupStyleSelection(current)
+                            return value or "default"
                         end,
                         function(value)
                             local current = HUDCraftDB.groups.byId[groupId]
                             if not current then return end
-                            current.useGlobalStyle = value == "global"
-                            if value == "custom" and not ui.WindowStyles.Presets[current.customStyle] then
-                                current.customStyle = HUDCraftDB.styles.groups
-                            end
-                            if stylePicker then stylePicker:SetShown(value == "custom") end
-                            self:ApplyGroupAppearance(groupId)
-                            if host.ScheduleMeasure then host.ScheduleMeasure() end
-                        end)
-                    layout:AddContent(styleControlSection, styleMode, { role = "control", fillWidth = true })
-
-                    stylePicker = controls.AddDropdownContent(styleControlSection, "Style", styleOptions,
-                        function()
-                            local current = HUDCraftDB.groups.byId[groupId]
-                            local value = current and current.customStyle
-                            return ui.WindowStyles.Presets[value] and value or HUDCraftDB.styles.groups
-                        end,
-                        function(value)
-                            local current = HUDCraftDB.groups.byId[groupId]
-                            if not current or not ui.WindowStyles.Presets[value] then return end
-                            current.customStyle = value
+                            if value ~= "default" and not self:IsGroupStyleChoice(value) then return end
+                            current.style = value
                             self:ApplyGroupAppearance(groupId)
                         end)
-                    stylePicker:SetShown(group.useGlobalStyle == false)
                     layout:AddContent(styleControlSection, stylePicker, { role = "control", fillWidth = true })
 
                     if group.kind == "notepad" then
@@ -1843,13 +1856,7 @@ function addon:CreateSettingsWindow()
                 if content.moduleSettingsBuilt then return end
                 local layout = ui.SettingsLayout
                 local controls = ui.SettingsControls
-                local metrics = layout.Metrics
-                -- The hosted body Section supplies the second shared padding unit.
-                local sidebarContentGap = metrics.SECTION_PADDING
-                local sidebarHost = CreateFrame("Frame", nil, content)
-                sidebarHost:SetAllPoints(content)
                 local modulePages = {}
-                local moduleNavigation
                 local moduleTabRows = {}
                 local moduleTabButtons = {}
                 local function CreateModuleSettingsSection(parent, id)
@@ -1905,23 +1912,17 @@ function addon:CreateSettingsWindow()
                             end
                             local function AddLabeledParagraph(parent, labelText, noteText,
                                 labelColorRole, noteColorRole, gapBefore)
-                                local paragraph = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-                                paragraph:SetJustifyH("LEFT")
-                                paragraph:SetJustifyV("TOP")
-                                paragraph:SetWordWrap(true)
-                                if paragraph.SetNonSpaceWrap then paragraph:SetNonSpaceWrap(true) end
+                                local paragraph = layout:Text(parent, "", {
+                                    justifyH = "LEFT",
+                                    wrap = true,
+                                    gapBefore = gapBefore,
+                                })
                                 local function RefreshParagraphColors()
                                     paragraph:SetText(ColorText(labelColorRole, labelText, paragraph) .. " "
                                         .. ColorText(noteColorRole, noteText, paragraph))
                                 end
                                 ui.WindowStyles:RegisterVisual(paragraph, RefreshParagraphColors)
                                 RefreshParagraphColors()
-                                layout:AddContent(parent, paragraph, {
-                                    role = "content",
-                                    fillWidth = true,
-                                    wrap = true,
-                                    gapBefore = gapBefore,
-                                })
                             end
                             for index, paragraph in ipairs(paragraphs) do
                                 AddLabeledParagraph(section, paragraph.label, paragraph.description,
@@ -1932,22 +1933,19 @@ function addon:CreateSettingsWindow()
                         end,
                     },
                 }
-                moduleNavigation = ui.NavigationControls:CreateVerticalSubpageNavigation(
-                    sidebarHost, moduleNavigationItems, {
-                        onSelect = function(index) ShowModuleSettings(index) end,
-                    })
-
-                for rowIndex = 1, 2 do
+                local moduleTabColumns = 4
+                local moduleTabRowCount = math.ceil(#moduleNavigationItems / moduleTabColumns)
+                for rowIndex = 1, moduleTabRowCount do
                     local row = CreateFrame("Frame", nil, content)
                     row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -((rowIndex - 1) * (subpageHeight + 2)))
                     row:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -((rowIndex - 1) * (subpageHeight + 2)))
                     row:SetHeight(subpageHeight)
-                    row:Hide()
+                    row:Show()
                     moduleTabRows[rowIndex] = row
                 end
                 for index, item in ipairs(moduleNavigationItems) do
                     local selectedIndex = index
-                    local rowIndex = math.ceil(index / 3)
+                    local rowIndex = math.ceil(index / moduleTabColumns)
                     local button = ui.NavigationControls:AddSubpageNavigationButton(
                         moduleTabRows[rowIndex], item.label, {
                             width = 1,
@@ -1958,8 +1956,9 @@ function addon:CreateSettingsWindow()
                 end
                 for rowIndex, row in ipairs(moduleTabRows) do
                     local buttons = {}
-                    local firstIndex = (rowIndex - 1) * 3 + 1
-                    for index = firstIndex, math.min(firstIndex + 2, #moduleTabButtons) do
+                    local firstIndex = (rowIndex - 1) * moduleTabColumns + 1
+                    for index = firstIndex,
+                        math.min(firstIndex + moduleTabColumns - 1, #moduleTabButtons) do
                         buttons[#buttons + 1] = moduleTabButtons[index]
                     end
                     ui.NavigationControls:LayoutHorizontalButtons(row, buttons, {
@@ -1970,16 +1969,13 @@ function addon:CreateSettingsWindow()
                 end
 
                 local function ApplyModuleLayoutMode(mode)
-                    local useSidebar = mode == "sidebar"
-                    moduleNavigation:SetShown(not useSidebar)
-                    for _, row in ipairs(moduleTabRows) do row:SetShown(useSidebar) end
+                    -- Module Settings keeps its compact top navigation regardless of
+                    -- the main Settings window's sidebar layout mode.
+                    for _, row in ipairs(moduleTabRows) do row:Show() end
                     for _, modulePage in ipairs(modulePages) do
                         modulePage:ClearAllPoints()
-                        if useSidebar then
-                            modulePage:SetPoint("TOPLEFT", moduleTabRows[2], "BOTTOMLEFT", 0, -2)
-                        else
-                            modulePage:SetPoint("TOPLEFT", moduleNavigation, "TOPRIGHT", sidebarContentGap, 0)
-                        end
+                        modulePage:SetPoint("TOPLEFT", moduleTabRows[moduleTabRowCount],
+                            "BOTTOMLEFT", 0, -2)
                         modulePage:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT",
                             -(tonumber(controls.ScrollbarGutterWidth) or 12), 0)
                     end
@@ -1989,7 +1985,6 @@ function addon:CreateSettingsWindow()
                 self.SelectModuleSettings = function(_, moduleId)
                     for index, item in ipairs(moduleNavigationItems) do
                         if item.id == moduleId then
-                            moduleNavigation:SetSelected(index)
                             ShowModuleSettings(index)
                             return true
                         end
@@ -2005,7 +2000,7 @@ function addon:CreateSettingsWindow()
                     end
 
                     local modulePage = CreateFrame("Frame", nil, content)
-                    modulePage:SetPoint("TOPLEFT", moduleNavigation, "TOPRIGHT", sidebarContentGap, 0)
+                    modulePage:SetPoint("TOPLEFT", moduleTabRows[moduleTabRowCount], "BOTTOMLEFT", 0, -2)
                     modulePage:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT",
                         -(tonumber(controls.ScrollbarGutterWidth) or 12), 0)
                     modulePage:Hide()
@@ -2174,7 +2169,6 @@ function addon:CreateSettingsWindow()
                     modulePage.MeasureModuleSettings = host.ScheduleMeasure
                 end
 
-                moduleNavigation:SetSelected(1)
                 ShowModuleSettings(1)
                 content.moduleSettingsBuilt = true
                 ApplyModuleLayoutMode(self.settingsLayoutMode)

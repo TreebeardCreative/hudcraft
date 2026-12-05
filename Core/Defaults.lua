@@ -13,6 +13,7 @@ addon.Defaults = {
             horizontalSeparator = "-",
             verticalSeparator = "",
             clockSource = "local",
+            moduleTextColorMode = "groupstyle",
         },
         groups = {
             initialized = false,
@@ -40,10 +41,6 @@ addon.Defaults = {
         styles = {
             settings = "Warm Warcraft",
             groups = "Warm Warcraft",
-            groupOverrides = {
-                colors = {},
-                opacity = {},
-            },
         },
     },
     Character = {
@@ -56,6 +53,7 @@ addon.Defaults = {
         groupsEnabled = {},
         groupsLocked = {},
         moduleLabels = {},
+        moduleDisplayModes = {},
         moduleSettings = {},
     },
 }

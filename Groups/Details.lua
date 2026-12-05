@@ -5,6 +5,8 @@ local DETAIL_MIN_HEIGHT = 30
 local DETAIL_GAP = 2
 local DETAIL_TEXT_INSET = 8
 local HIDE_DELAY = 0.15
+local DETAIL_LABEL_COLOR = "|cffffd100"
+local DETAIL_VALUE_COLOR = "|cffffffff"
 
 local DETAIL_POSITIONS = {
     bottom = true,
@@ -64,6 +66,20 @@ local function GetDetailLines(module)
     return #lines > 0 and table.concat(lines, "\n") or nil
 end
 
+local function ColorizeDetailLines(details)
+    local lines = {}
+    for line in tostring(details or ""):gmatch("[^\r\n]+") do
+        local label, value = line:match("^(.-:)%s*(.*)$")
+        if label then
+            lines[#lines + 1] = DETAIL_LABEL_COLOR .. label .. "|r "
+                .. DETAIL_VALUE_COLOR .. value .. "|r"
+        else
+            lines[#lines + 1] = DETAIL_VALUE_COLOR .. line .. "|r"
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
 local function CreateDetailsFrame(groupId, owner)
     local borderTreatment, canvasTreatment = addon:GetGroupFrameTreatments()
     local frame = addon.UI.WindowFrame:Create({
@@ -90,30 +106,29 @@ local function CreateDetailsFrame(groupId, owner)
                 borderThickness = 2,
                 canvasInset = 1,
                 borderOpacity = 100,
-                canvasOpacity = 100,
+                canvasOpacity = 95,
             },
         },
     })
     frame:SetExpandedSize(DETAIL_MIN_WIDTH, DETAIL_MIN_HEIGHT)
 
+    local title = frame.content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    title:SetPoint("TOPLEFT", frame.content, "TOPLEFT", DETAIL_TEXT_INSET, -DETAIL_TEXT_INSET)
+    title:SetWordWrap(true)
+    if title.SetNonSpaceWrap then title:SetNonSpaceWrap(true) end
+    title:SetJustifyH("LEFT")
+    title:SetJustifyV("TOP")
+    title:SetTextColor(1, 1, 1, 1)
+    frame.detailsTitle = title
+
     local text = frame.content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-    text:SetPoint("TOPLEFT", frame.content, "TOPLEFT", DETAIL_TEXT_INSET, -DETAIL_TEXT_INSET)
+    text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -2)
     text:SetWordWrap(true)
     if text.SetNonSpaceWrap then text:SetNonSpaceWrap(true) end
     text:SetJustifyH("LEFT")
     text:SetJustifyV("TOP")
+    text:SetTextColor(1, 1, 1, 1)
     frame.detailsText = text
-
-    local function ApplyTextColor(target)
-        local styles = addon.UI.WindowStyles
-        local style = styles:GetForFrame(target)
-        local color = style and style.groupContentTextColor
-            and styles:ResolveColor(style.groupContentTextColor, style)
-            or styles:GetTextColor("textMainColor", target)
-        if color then target:SetTextColor(unpack(color)) end
-    end
-    addon.UI.WindowStyles:RegisterVisual(text, ApplyTextColor)
-    ApplyTextColor(text)
 
     frame:Hide()
     local function HookPointerRegion(region)
@@ -177,7 +192,9 @@ function addon:ShowGroupModuleDetails(groupId, module, source)
     frame.hideTimer.elapsed = 0
     frame.detailSource = source
     frame.detailModule = module
-    frame.detailsText:SetText(details)
+    frame.detailsTitle:SetText(module.label or module.name or "Details")
+    frame.detailsText:SetText(ColorizeDetailLines(details))
+    frame.detailsTitle:SetHeight(0)
     -- This FontString is reused between modules. Clear the previous content's
     -- explicit height before asking WoW to measure a potentially taller string;
     -- otherwise the prior (often three-line Performance) height can constrain
@@ -187,18 +204,24 @@ function addon:ShowGroupModuleDetails(groupId, module, source)
     -- Match SettingsLayout's content measurement: set the usable width first,
     -- then measure the FontString's actual wrapped/multiline height. A manual
     -- newline count and GetLineHeight can disagree with the rendered region.
+    local titleWidth = frame.detailsTitle:GetUnboundedStringWidth()
+        or frame.detailsTitle:GetStringWidth() or 0
     local contentWidth = frame.detailsText:GetUnboundedStringWidth()
         or frame.detailsText:GetStringWidth() or 0
     local availableWidth = math.max(DETAIL_MIN_WIDTH,
         (UIParent and UIParent:GetWidth() or contentWidth) - 20)
     local width = math.min(availableWidth, math.max(DETAIL_MIN_WIDTH,
-        math.ceil(contentWidth + (DETAIL_TEXT_INSET * 2) + 2)))
+        math.ceil(math.max(titleWidth, contentWidth) + (DETAIL_TEXT_INSET * 2) + 2)))
     local textWidth = math.max(1, width - (DETAIL_TEXT_INSET * 2) - 2)
+    frame.detailsTitle:SetWidth(textWidth)
     frame.detailsText:SetWidth(textWidth)
+    local titleHeight = frame.detailsTitle:GetStringHeight()
+        or frame.detailsTitle:GetHeight() or 1
+    frame.detailsTitle:SetHeight(math.max(1, titleHeight))
     local textHeight = frame.detailsText:GetStringHeight()
         or frame.detailsText:GetHeight() or 1
-    local height = math.max(DETAIL_MIN_HEIGHT,
-        math.ceil(textHeight + (DETAIL_TEXT_INSET * 2) + 2))
+    local height = math.max(DETAIL_MIN_HEIGHT, math.ceil(titleHeight + 2 + textHeight
+        + (DETAIL_TEXT_INSET * 2) + 2))
     frame.detailsText:SetHeight(math.max(1, textHeight))
     frame:SetExpandedSize(width, height)
     -- SetExpandedSize snaps a TreebeardUI window to UIParent. Apply the

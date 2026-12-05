@@ -186,12 +186,13 @@ local function GetReputationGroupItems(_, showLabel)
     if showLabel then
         items[#items + 1] = {
             key = "label",
-            text = "Reputation:",
+            text = "Reputation: ",
+            isLabel = true,
             module = reputationModule,
         }
     end
     if #selected == 0 then
-        items[#items + 1] = { key = "status", text = "None Tracked" }
+        items[#items + 1] = { key = "status", text = "None Tracked", status = "neutral" }
         return items
     end
 
@@ -201,6 +202,7 @@ local function GetReputationGroupItems(_, showLabel)
             items[#items + 1] = {
                 key = tostring(entry.id),
                 text = GetFactionLine(faction),
+                status = tonumber(faction.reaction) or "neutral",
                 module = {
                     id = "reputation-faction-" .. tostring(entry.id),
                     label = faction.name,
